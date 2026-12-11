@@ -3,12 +3,19 @@ import 'package:media_kit/media_kit.dart';
 import 'state/rewind_controller.dart';
 import 'ui/workspace_screen.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
   final controller = RewindController();
-  await controller.initialize();
   runApp(RewindApp(controller: controller));
+
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    try {
+      MediaKit.ensureInitialized();
+      await controller.initialize();
+    } catch (e) {
+      controller.showToast('Init error: $e', important: true);
+    }
+  });
 }
 
 class RewindApp extends StatelessWidget {
