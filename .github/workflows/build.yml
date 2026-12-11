@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -50,6 +50,11 @@ jobs:
       - name: Generate Android Runner & Build APK
         run: |
           flutter create --org com.rewind.player --project-name rewind --platforms=android .
+          if [ -f android/app/build.gradle.kts ]; then
+            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/g' android/app/build.gradle.kts
+          elif [ -f android/app/build.gradle ]; then
+            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/g; s/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 36/g' android/app/build.gradle
+          fi
           flutter pub get
           flutter build apk --release --split-per-abi
       - uses: actions/upload-artifact@v4
@@ -62,6 +67,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install unzip
+        shell: pwsh
+        run: choco install unzip -y
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
