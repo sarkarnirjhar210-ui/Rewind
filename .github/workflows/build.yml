@@ -51,9 +51,26 @@ jobs:
         run: |
           flutter create --org com.rewind.player --project-name rewind --platforms=android .
           if [ -f android/app/build.gradle.kts ]; then
-            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/g' android/app/build.gradle.kts
+            sed -i -E 's/compileSdk = .*/compileSdk = 36/g' android/app/build.gradle.kts
+            cat << 'EOF' >> android/build.gradle.kts
+
+          subprojects {
+              plugins.withType<com.android.build.gradle.BasePlugin> {
+                  extensions.configure<com.android.build.gradle.BaseExtension> {
+                      compileSdkVersion(36)
+                  }
+              }
+          }
+          EOF
           elif [ -f android/app/build.gradle ]; then
-            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/g; s/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 36/g' android/app/build.gradle
+            sed -i -E 's/compileSdk(Version)?[ =]+.*/compileSdk 36/g' android/app/build.gradle
+            cat << 'EOF' >> android/build.gradle
+
+          subprojects {
+              plugins.withId('com.android.library') { android { compileSdk 36 } }
+              plugins.withId('com.android.application') { android { compileSdk 36 } }
+          }
+          EOF
           fi
           flutter pub get
           flutter build apk --release --split-per-abi
