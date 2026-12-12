@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
@@ -19,6 +20,7 @@ class RewindController extends ChangeNotifier {
   static const _foldersKey = 'rewind_custom_folders_v1';
   static const _playlistsKey = 'rewind_playlists_v1';
   static const _pinnedKey = 'rewind_pinned_paths_v1';
+  static const _mediaCacheKey = 'rewind_media_cache_v1';
 
   static const Set<String> audioExtensions = {
     'mp3', 'm4a', 'aac', 'flac', 'wav', 'ogg', 'opus', 'wma', 'alac', 'aiff',
@@ -40,12 +42,16 @@ class RewindController extends ChangeNotifier {
 
   late final Player player;
   late final VideoController videoController;
+  bool _playerReady = false;
 
   RewindSettings settings = RewindSettings();
   List<MediaItem> libraryItems = [];
   List<CustomLibraryFolder> customFolders = [];
   List<RewindPlaylist> playlists = [];
   Set<String> pinnedPaths = {};
+  Map<String, Map<String, dynamic>> _mediaCache = {};
+  bool _isExtractingThumbnails = false;
+  DateTime _lastCachePersist = DateTime.fromMillisecondsSinceEpoch(0);
 
   // Active playback & queue state
   MediaItem? currentItem;
@@ -57,7 +63,7 @@ class RewindController extends ChangeNotifier {
   Duration position = Duration.zero;
   Duration duration = Duration.zero;
   String aspectMode = 'Default (Fit)';
-  double videoBrightness = 0.0; // -100 to 100
+  double videoBrightness = 0.0;
   double videoContrast = 0.0;
   double videoSaturation = 0.0;
   double videoGamma = 0.0;
@@ -93,6 +99,10 @@ class RewindController extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
+    await _loadPersistedData();
+    playbackSpeed = settings.defaultPlaybackSpeed;
+    notifyListeners();
+
     player = Player(
       configuration: const PlayerConfiguration(
         title: 'Rewind',
@@ -100,16 +110,16 @@ class RewindController extends ChangeNotifier {
       ),
     );
     videoController = VideoController(player);
+    _playerReady = true;
 
-    await _loadPersistedData();
-    playbackSpeed = settings.defaultPlaybackSpeed;
-
-    // Configure libmpv pitch-corrected speed-up (scaletempo2) & hardware decoding
     await _applyMpvAudioAndVideoProperties();
 
     player.stream.playing.listen((playing) {
       isPlaying = playing;
       WakelockPlus.toggle(enable: playing);
+      if (!playing) {
+        _persistMediaCache(force: true);
+      }
       notifyListeners();
     });
     player.stream.position.listen((pos) {
@@ -118,8 +128,11 @@ class RewindController extends ChangeNotifier {
         player.seek(abLoopA!);
       }
       if (currentItem != null && duration.inSeconds > 0) {
+        currentItem!.lastPlayedPositionSeconds = pos.inSeconds.toDouble();
         currentItem!.watchedProgress =
             (pos.inSeconds / duration.inSeconds).clamp(0.0, 1.0);
+        _mediaCache[currentItem!.filePath] = currentItem!.toCacheJson();
+        _persistMediaCache();
       }
       notifyListeners();
     });
@@ -127,12 +140,26 @@ class RewindController extends ChangeNotifier {
       duration = dur;
       if (currentItem != null && dur.inSeconds > 0) {
         currentItem!.durationSeconds = dur.inSeconds.toDouble();
+        _syncActiveTrackMetadata(currentItem!);
       }
       notifyListeners();
     });
+    player.stream.tracks.listen((_) {
+      if (currentItem != null) {
+        _syncActiveTrackMetadata(currentItem!);
+      }
+    });
     player.stream.completed.listen((done) {
-      if (done && settings.autoPlayNextItem) {
-        nextTrack();
+      if (done) {
+        if (currentItem != null) {
+          currentItem!.watchedProgress = 1.0;
+          currentItem!.lastPlayedPositionSeconds = 0;
+          _mediaCache[currentItem!.filePath] = currentItem!.toCacheJson();
+          _persistMediaCache(force: true);
+        }
+        if (settings.autoPlayNextItem) {
+          nextTrack();
+        }
       }
     });
 
@@ -142,12 +169,44 @@ class RewindController extends ChangeNotifier {
     }
   }
 
+  void _syncActiveTrackMetadata(MediaItem item) {
+    final w = player.state.width;
+    final h = player.state.height;
+    if (w != null && h != null && w > 0 && h > 0) {
+      item.resolution = '${w}×$h';
+    }
+    final audioTracks = player.state.tracks.audio
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .length;
+    final subTracks = player.state.tracks.subtitle
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .length;
+    if (audioTracks > 0) item.audioTrackCount = audioTracks;
+    item.subtitleTrackCount = subTracks;
+    _mediaCache[item.filePath] = item.toCacheJson();
+    _persistMediaCache();
+  }
+
   Future<Directory> getRewindDocumentsDir() async {
     final dir = await getApplicationDocumentsDirectory();
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
     return dir;
+  }
+
+  Future<Directory> _getThumbnailCacheDir() async {
+    final support = await getApplicationSupportDirectory();
+    final dir = Directory(p.join(support.path, 'rewind_thumbs'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  String _thumbFileNameFor(String filePath) {
+    final hash = filePath.hashCode.abs().toRadixString(16);
+    return 'thumb_$hash.jpg';
   }
 
   /// Zero-copy recursive scan of Rewind's Documents folder (VLC-style).
@@ -174,22 +233,28 @@ class RewindController extends ChangeNotifier {
       final relParent = p.relative(p.dirname(canonical), from: docsDir.path);
       final folderLabel = (relParent == '.' || relParent.isEmpty) ? 'Rewind Folder' : relParent;
 
-      libraryItems.add(
-        MediaItem(
-          id: canonical,
-          title: name,
-          filePath: canonical,
-          folderLabel: folderLabel,
-          kind: isAudio ? MediaKind.music : MediaKind.video,
-          fileSizeBytes: stat.size,
-          resolution: isAudio ? 'Audio' : ext.toUpperCase(),
-          isPinned: pinnedPaths.contains(canonical),
-        ),
+      final item = MediaItem(
+        id: canonical,
+        title: name,
+        filePath: canonical,
+        folderLabel: folderLabel,
+        kind: isAudio ? MediaKind.music : MediaKind.video,
+        fileSizeBytes: stat.size,
+        resolution: isAudio ? 'Audio' : ext.toUpperCase(),
+        isPinned: pinnedPaths.contains(canonical),
       );
+      final cached = _mediaCache[canonical];
+      if (cached != null) {
+        item.applyCacheJson(cached);
+        if (item.thumbnailPath != null && !await File(item.thumbnailPath!).exists()) {
+          item.thumbnailPath = null;
+        }
+      }
+
+      libraryItems.add(item);
       addedCount++;
     }
 
-    // Remove deleted ghost entries that were inside docsDir
     libraryItems.removeWhere(
       (item) => item.filePath.startsWith(docsDir.path) && !foundPaths.contains(item.filePath),
     );
@@ -206,9 +271,88 @@ class RewindController extends ChangeNotifier {
       showToast('Auto-imported $addedCount file(s) from Rewind folder', important: true);
     }
     notifyListeners();
+    _scheduleBackgroundThumbnailExtraction();
   }
 
-  /// Pick media files from OS file picker without double-storing if already in Rewind folder.
+  /// Extracts real video frames, durations, resolutions, and track counts via headless libmpv.
+  Future<void> _scheduleBackgroundThumbnailExtraction() async {
+    if (_isExtractingThumbnails || !_playerReady) return;
+    final pending = libraryItems
+        .where((i) => i.kind == MediaKind.video && (i.thumbnailPath == null || i.durationSeconds <= 0))
+        .toList();
+    if (pending.isEmpty) return;
+
+    _isExtractingThumbnails = true;
+    Player? probe;
+    try {
+      final thumbDir = await _getThumbnailCacheDir();
+      probe = Player(
+        configuration: const PlayerConfiguration(
+          title: 'RewindProbe',
+          osc: false,
+        ),
+      );
+      await probe.setVolume(0.0);
+
+      for (final item in pending) {
+        if (!await File(item.filePath).exists()) continue;
+        try {
+          await probe.open(Media(item.filePath), play: true);
+          var waited = 0;
+          while (waited < 24 && probe.state.duration.inSeconds <= 0) {
+            await Future.delayed(const Duration(milliseconds: 120));
+            waited++;
+          }
+
+          final dur = probe.state.duration;
+          if (dur.inSeconds > 0) {
+            item.durationSeconds = dur.inSeconds.toDouble();
+            final seekSec = (dur.inSeconds * 0.12).clamp(1.0, 20.0).round();
+            await probe.seek(Duration(seconds: seekSec));
+            await Future.delayed(const Duration(milliseconds: 350));
+          } else {
+            await Future.delayed(const Duration(milliseconds: 350));
+          }
+
+          final w = probe.state.width;
+          final h = probe.state.height;
+          if (w != null && h != null && w > 0 && h > 0) {
+            item.resolution = '${w}×$h';
+          }
+          final aCount = probe.state.tracks.audio
+              .where((t) => t.id != 'auto' && t.id != 'no')
+              .length;
+          final sCount = probe.state.tracks.subtitle
+              .where((t) => t.id != 'auto' && t.id != 'no')
+              .length;
+          if (aCount > 0) item.audioTrackCount = aCount;
+          item.subtitleTrackCount = sCount;
+
+          if (item.thumbnailPath == null) {
+            final Uint8List? bytes = await probe.screenshot();
+            if (bytes != null && bytes.isNotEmpty) {
+              final outPath = p.join(thumbDir.path, _thumbFileNameFor(item.filePath));
+              await File(outPath).writeAsBytes(bytes, flush: true);
+              item.thumbnailPath = outPath;
+            }
+          }
+
+          await probe.pause();
+          _mediaCache[item.filePath] = item.toCacheJson();
+          await _persistMediaCache(force: true);
+          notifyListeners();
+        } catch (_) {
+          // Skip unreadable files gracefully
+        }
+      }
+    } catch (_) {
+      // Ignore probe initialization errors on unsupported devices
+    } finally {
+      await probe?.dispose();
+      _isExtractingThumbnails = false;
+    }
+  }
+
   Future<void> importMediaFiles() async {
     final result = await FilePicker.platform.pickFiles(
       allowMultiple: true,
@@ -227,7 +371,6 @@ class RewindController extends ChangeNotifier {
       if (!await srcFile.exists()) continue;
 
       String finalPath = p.normalize(srcPath);
-      // On desktop, reference in-place to save 100% storage! On mobile, store once in Documents.
       if (Platform.isIOS || Platform.isAndroid) {
         if (!finalPath.startsWith(docsDir.path)) {
           final dest = File(p.join(docsDir.path, p.basename(srcPath)));
@@ -245,19 +388,19 @@ class RewindController extends ChangeNotifier {
         final ext = p.extension(finalPath).replaceFirst('.', '').toLowerCase();
         final isAudio = audioExtensions.contains(ext);
         final stat = await File(finalPath).stat();
-        libraryItems.insert(
-          0,
-          MediaItem(
-            id: finalPath,
-            title: p.basename(finalPath),
-            filePath: finalPath,
-            folderLabel: 'Rewind Folder',
-            kind: isAudio ? MediaKind.music : MediaKind.video,
-            fileSizeBytes: stat.size,
-            resolution: isAudio ? 'Audio' : ext.toUpperCase(),
-            isPinned: pinnedPaths.contains(finalPath),
-          ),
+        final item = MediaItem(
+          id: finalPath,
+          title: p.basename(finalPath),
+          filePath: finalPath,
+          folderLabel: 'Rewind Folder',
+          kind: isAudio ? MediaKind.music : MediaKind.video,
+          fileSizeBytes: stat.size,
+          resolution: isAudio ? 'Audio' : ext.toUpperCase(),
+          isPinned: pinnedPaths.contains(finalPath),
         );
+        final cached = _mediaCache[finalPath];
+        if (cached != null) item.applyCacheJson(cached);
+        libraryItems.insert(0, item);
         added++;
       }
     }
@@ -265,27 +408,69 @@ class RewindController extends ChangeNotifier {
     if (added > 0) {
       showToast('Imported $added file(s)', important: true);
       notifyListeners();
+      _scheduleBackgroundThumbnailExtraction();
     }
   }
 
-  Future<void> playItem(MediaItem item, {List<MediaItem>? queue}) async {
+  Future<void> playItem(
+    MediaItem item, {
+    List<MediaItem>? queue,
+    bool startFromBeginning = false,
+  }) async {
+    if (!_playerReady) return;
     currentItem = item;
     activeQueue = queue ?? List<MediaItem>.from(filteredItems);
     abLoopA = null;
     abLoopB = null;
+    item.lastPlayedTimestampMs = DateTime.now().millisecondsSinceEpoch;
+
     await player.open(Media(item.filePath), play: true);
     await player.setRate(playbackSpeed);
     await player.setVolume(isMuted ? 0.0 : volume);
     await _applyMpvAudioAndVideoProperties();
+
+    if (!startFromBeginning &&
+        settings.resumePlaybackMode == 'Always' &&
+        item.lastPlayedPositionSeconds > 5 &&
+        !item.isWatched) {
+      Future.delayed(const Duration(milliseconds: 350), () {
+        if (currentItem?.id == item.id) {
+          player.seek(Duration(seconds: item.lastPlayedPositionSeconds.round()));
+        }
+      });
+    }
+
+    if (item.kind == MediaKind.video && item.thumbnailPath == null) {
+      Future.delayed(const Duration(milliseconds: 1400), () async {
+        if (currentItem?.id != item.id || item.thumbnailPath != null) return;
+        try {
+          final bytes = await player.screenshot();
+          if (bytes != null && bytes.isNotEmpty) {
+            final thumbDir = await _getThumbnailCacheDir();
+            final outPath = p.join(thumbDir.path, _thumbFileNameFor(item.filePath));
+            await File(outPath).writeAsBytes(bytes, flush: true);
+            item.thumbnailPath = outPath;
+            _mediaCache[item.filePath] = item.toCacheJson();
+            await _persistMediaCache(force: true);
+            notifyListeners();
+          }
+        } catch (_) {}
+      });
+    }
+
+    _mediaCache[item.filePath] = item.toCacheJson();
+    await _persistMediaCache(force: true);
     showToast('Playing ${item.displayTitle(optimised: settings.optimiseItemNamesForDisplay)}');
     notifyListeners();
   }
 
   Future<void> togglePlayPause() async {
+    if (!_playerReady) return;
     await player.playOrPause();
   }
 
   Future<void> seekTo(Duration target) async {
+    if (!_playerReady) return;
     final clamped = target < Duration.zero
         ? Duration.zero
         : (duration > Duration.zero && target > duration ? duration : target);
@@ -315,17 +500,22 @@ class RewindController extends ChangeNotifier {
   }
 
   Future<void> closeMiniPlayer() async {
-    await player.stop();
+    if (_playerReady) {
+      await player.stop();
+    }
     currentItem = null;
     isPlaying = false;
     WakelockPlus.disable();
+    await _persistMediaCache(force: true);
     notifyListeners();
   }
 
   Future<void> setPlaybackSpeed(double speed) async {
     playbackSpeed = speed.clamp(0.25, 3.0);
-    await player.setRate(playbackSpeed);
-    await _applyMpvAudioAndVideoProperties();
+    if (_playerReady) {
+      await player.setRate(playbackSpeed);
+      await _applyMpvAudioAndVideoProperties();
+    }
     showToast('Speed ${playbackSpeed.toStringAsFixed(2)}x');
     notifyListeners();
   }
@@ -333,7 +523,9 @@ class RewindController extends ChangeNotifier {
   Future<void> setVolume(double v) async {
     volume = v.clamp(0.0, 100.0);
     isMuted = volume <= 0.1;
-    await player.setVolume(volume);
+    if (_playerReady) {
+      await player.setVolume(volume);
+    }
     notifyListeners();
   }
 
@@ -375,23 +567,21 @@ class RewindController extends ChangeNotifier {
   }
 
   Future<void> _applyMpvAudioAndVideoProperties() async {
+    if (!_playerReady) return;
     final platform = player.platform;
     if (platform is! NativePlayer) return;
 
-    // Clean VLC-grade pitch-preserving time stretching (scaletempo2)
     await platform.setProperty(
       'audio-pitch-correction',
       settings.timeStretchAudio ? 'yes' : 'no',
     );
     await platform.setProperty('hwdec', 'auto-safe');
 
-    // Video filters via native libmpv shader properties
     await platform.setProperty('brightness', videoBrightness.round().toString());
     await platform.setProperty('contrast', videoContrast.round().toString());
     await platform.setProperty('saturation', videoSaturation.round().toString());
     await platform.setProperty('gamma', videoGamma.round().toString());
 
-    // Real-time 6-band FFmpeg lavfi parametric EQ (completely bypassed when EQ is OFF)
     final hasNonZero = settings.defaultPreAmpDB.abs() > 0.05 ||
         settings.eqBandValues.any((b) => b.abs() > 0.05);
     if (!settings.isEQEnabled || !hasNonZero) {
@@ -442,7 +632,7 @@ class RewindController extends ChangeNotifier {
       if (sleepTimerSecondsLeft == null || sleepTimerSecondsLeft! <= 1) {
         timer.cancel();
         sleepTimerSecondsLeft = null;
-        player.pause();
+        if (_playerReady) player.pause();
         showToast('Sleep Timer Ended — Paused', important: true);
       } else {
         sleepTimerSecondsLeft = sleepTimerSecondsLeft! - 1;
@@ -452,7 +642,40 @@ class RewindController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Library filtering & VLC-style auto-grouping
+  List<MediaItem> get pinnedItems =>
+      libraryItems.where((i) => i.isPinned).toList();
+
+  List<MediaItem> get recentItems {
+    final played = libraryItems
+        .where((i) => i.lastPlayedTimestampMs != null)
+        .toList()
+      ..sort((a, b) => (b.lastPlayedTimestampMs ?? 0).compareTo(a.lastPlayedTimestampMs ?? 0));
+    return played;
+  }
+
+  Future<void> clearRecentHistory() async {
+    for (final item in libraryItems) {
+      item.lastPlayedTimestampMs = null;
+      _mediaCache[item.filePath] = item.toCacheJson();
+    }
+    await _persistMediaCache(force: true);
+    showToast('Cleared Recent Files', important: true);
+    notifyListeners();
+  }
+
+  Future<void> toggleWatched(MediaItem item) async {
+    if (item.isWatched) {
+      item.watchedProgress = 0.0;
+      item.lastPlayedPositionSeconds = 0.0;
+    } else {
+      item.watchedProgress = 1.0;
+      item.lastPlayedPositionSeconds = 0.0;
+    }
+    _mediaCache[item.filePath] = item.toCacheJson();
+    await _persistMediaCache(force: true);
+    notifyListeners();
+  }
+
   List<MediaItem> get filteredItems {
     var list = libraryItems.where((item) {
       if (selectedTab == 'Videos' && item.kind != MediaKind.video) return false;
@@ -483,7 +706,6 @@ class RewindController extends ChangeNotifier {
     final assignedPaths = <String>{};
     final entries = <LibraryDisplayEntry>[];
 
-    // 1. Custom user folders first
     for (final folder in customFolders) {
       final matched = items
           .where((i) => folder.itemPaths.contains(i.filePath))
@@ -522,7 +744,6 @@ class RewindController extends ChangeNotifier {
       return entries;
     }
 
-    // 2. VLC-style automatic series grouping (2+ episodes sharing series name)
     final buckets = <String, List<MediaItem>>{};
     final singles = <MediaItem>[];
     for (final item in remaining) {
@@ -583,6 +804,16 @@ class RewindController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> deleteCustomFolder(String folderId) async {
+    customFolders.removeWhere((f) => f.id == folderId);
+    if (openedFolderId == 'custom:$folderId') {
+      openedFolderId = null;
+    }
+    await _saveCollections();
+    showToast('Deleted folder', important: true);
+    notifyListeners();
+  }
+
   Future<void> moveItemToFolder(MediaItem item, String folderId) async {
     for (final f in customFolders) {
       f.itemPaths.remove(item.filePath);
@@ -611,6 +842,16 @@ class RewindController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> deletePlaylist(String playlistId) async {
+    playlists.removeWhere((pl) => pl.id == playlistId);
+    if (openedPlaylistId == playlistId) {
+      openedPlaylistId = null;
+    }
+    await _saveCollections();
+    showToast('Deleted playlist', important: true);
+    notifyListeners();
+  }
+
   Future<void> addItemToPlaylist(MediaItem item, String playlistId) async {
     final matches = playlists.where((e) => e.id == playlistId);
     if (matches.isEmpty) return;
@@ -621,6 +862,14 @@ class RewindController extends ChangeNotifier {
       showToast('Added to ${pl.name}');
       notifyListeners();
     }
+  }
+
+  Future<void> removeItemFromPlaylist(MediaItem item, String playlistId) async {
+    final matches = playlists.where((e) => e.id == playlistId);
+    if (matches.isEmpty) return;
+    matches.first.itemPaths.remove(item.filePath);
+    await _saveCollections();
+    notifyListeners();
   }
 
   Future<void> togglePin(MediaItem item) async {
@@ -639,6 +888,7 @@ class RewindController extends ChangeNotifier {
       await closeMiniPlayer();
     }
     libraryItems.removeWhere((e) => e.id == item.id);
+    pinnedPaths.remove(item.filePath);
     final docsDir = await getRewindDocumentsDir();
     if (item.filePath.startsWith(docsDir.path)) {
       final f = File(item.filePath);
@@ -646,11 +896,11 @@ class RewindController extends ChangeNotifier {
         await f.delete();
       }
     }
+    await _saveCollections();
     showToast('Removed from Library', important: true);
     notifyListeners();
   }
 
-  /// Cross-platform Wi-Fi Sharing HTTP server (upload media straight into Rewind's folder).
   Future<void> toggleWiFiSharing(bool enable) async {
     settings.wifiSharingEnabled = enable;
     await saveSettings();
@@ -666,7 +916,8 @@ class RewindController extends ChangeNotifier {
       final docsDir = await getRewindDocumentsDir();
       final handler = (shelf.Request req) async {
         if (req.method == 'POST' && req.url.path == 'upload') {
-          final rawName = req.headers['x-file-name'] ?? 'upload_${DateTime.now().millisecondsSinceEpoch}.mp4';
+          final rawName = req.headers['x-file-name'] ??
+              'upload_${DateTime.now().millisecondsSinceEpoch}.mp4';
           final safeName = p.basename(Uri.decodeComponent(rawName));
           final dest = File(p.join(docsDir.path, safeName));
           final sink = dest.openWrite();
@@ -744,6 +995,14 @@ st.textContent='Done! Imported '+files.length+' file(s).';}</script></body></htm
     await prefs.setString(_settingsKey, settings.toJsonString());
   }
 
+  Future<void> _persistMediaCache({bool force = false}) async {
+    final now = DateTime.now();
+    if (!force && now.difference(_lastCachePersist).inSeconds < 3) return;
+    _lastCachePersist = now;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_mediaCacheKey, jsonEncode(_mediaCache));
+  }
+
   Future<void> _saveCollections() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
@@ -782,6 +1041,16 @@ st.textContent='Done! Imported '+files.length+' file(s).';}</script></body></htm
       } catch (_) {}
     }
     pinnedPaths = (prefs.getStringList(_pinnedKey) ?? []).toSet();
+
+    final rawCache = prefs.getString(_mediaCacheKey);
+    if (rawCache != null) {
+      try {
+        final decoded = jsonDecode(rawCache) as Map<String, dynamic>;
+        _mediaCache = decoded.map(
+          (k, v) => MapEntry(k, Map<String, dynamic>.from(v as Map)),
+        );
+      } catch (_) {}
+    }
   }
 
   @override
@@ -789,7 +1058,9 @@ st.textContent='Done! Imported '+files.length+' file(s).';}</script></body></htm
     _sleepTimer?.cancel();
     _toastTimer?.cancel();
     _wifiServer?.close(force: true);
-    player.dispose();
+    if (_playerReady) {
+      player.dispose();
+    }
     super.dispose();
   }
 }
