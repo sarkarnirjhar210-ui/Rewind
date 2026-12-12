@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../models/media_models.dart';
 import '../state/rewind_controller.dart';
@@ -40,8 +41,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     super.dispose();
   }
 
-  void _openFullPlayer(MediaItem item, {List<MediaItem>? queue}) {
-    widget.controller.playItem(item, queue: queue);
+  void _openFullPlayer(
+    MediaItem item, {
+    List<MediaItem>? queue,
+    bool startFromBeginning = false,
+  }) {
+    widget.controller.playItem(
+      item,
+      queue: queue,
+      startFromBeginning: startFromBeginning,
+    );
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PlayerScreen(controller: widget.controller),
@@ -60,14 +69,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           builder: (context, constraints) {
             final isCompact = constraints.maxWidth < 720;
             final sidebarWidth = constraints.maxWidth < 880 ? 228.0 : 244.0;
-            final contentWidth = isCompact ? constraints.maxWidth : constraints.maxWidth - sidebarWidth - 1;
+            final contentWidth =
+                isCompact ? constraints.maxWidth : constraints.maxWidth - sidebarWidth - 1;
 
             return Scaffold(
               key: _scaffoldKey,
               backgroundColor: p.canvasBg,
               drawer: isCompact
                   ? Drawer(
-                      width: 244,
+                      width: 248,
                       backgroundColor: p.sidebarBg,
                       child: SafeArea(
                         child: _buildSidebar(c, p, closeDrawerOnTap: true),
@@ -118,14 +128,27 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     );
   }
 
-  Widget _buildSidebar(RewindController c, RewindThemePalette p, {required bool closeDrawerOnTap}) {
+  Widget _buildSidebar(
+    RewindController c,
+    RewindThemePalette p, {
+    required bool closeDrawerOnTap,
+  }) {
     final libraryTabs = [
       ('Home', Icons.home_rounded),
       ('Videos', Icons.movie_rounded),
       ('Music', Icons.music_note_rounded),
+      ('Browse & Wi-Fi Share', Icons.wifi_rounded),
       ('Playlists', Icons.queue_music_rounded),
-      ('Wi-Fi Share', Icons.wifi_rounded),
+      ('Recent Files', Icons.history_rounded),
     ];
+
+    final toolTabs = [
+      ('Customize Player', Icons.dashboard_customize_rounded),
+      ('Hotkeys & Shortcuts', Icons.keyboard_rounded),
+      ('Settings', Icons.settings_rounded),
+    ];
+
+    final pinned = c.pinnedItems;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -175,7 +198,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                           'Upload / Open File',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.onAccent),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: p.onAccent,
+                          ),
                         ),
                       ),
                       Icon(Icons.add, size: 15, color: p.onAccent),
@@ -188,7 +215,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 child: Text(
                   'LIBRARY & NETWORK',
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: p.textMuted),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.5,
+                    color: p.textMuted,
+                  ),
                 ),
               ),
               for (final (tab, icon) in libraryTabs)
@@ -205,22 +237,84 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                     if (closeDrawerOnTap) Navigator.of(context).pop();
                   },
                 ),
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'PINNED MEDIA',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.5,
+                          color: p.textMuted,
+                        ),
+                      ),
+                    ),
+                    Icon(Icons.push_pin_rounded, size: 12, color: p.textMuted),
+                  ],
+                ),
+              ),
+              if (pinned.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  child: Text(
+                    'Use ⋯ on any video to pin',
+                    style: TextStyle(fontSize: 11, color: p.textMuted),
+                  ),
+                )
+              else
+                for (final item in pinned)
+                  _sidebarTabItem(
+                    label: item.displayTitle(optimised: c.settings.optimiseItemNamesForDisplay),
+                    icon: item.kind == MediaKind.music
+                        ? Icons.music_note_rounded
+                        : Icons.play_circle_outline_rounded,
+                    selected: c.currentItem?.id == item.id,
+                    p: p,
+                    onTap: () {
+                      if (closeDrawerOnTap) Navigator.of(context).pop();
+                      _openFullPlayer(item);
+                    },
+                  ),
             ],
           ),
         ),
         Container(height: 1, color: p.divider),
         Padding(
-          padding: const EdgeInsets.all(12),
-          child: _sidebarTabItem(
-            label: 'Settings',
-            icon: Icons.settings_rounded,
-            selected: c.selectedTab == 'Settings',
-            p: p,
-            onTap: () {
-              c.selectedTab = 'Settings';
-              c.notifyListeners();
-              if (closeDrawerOnTap) Navigator.of(context).pop();
-            },
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: Text(
+                  'PREFERENCES & TOOLS',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.5,
+                    color: p.textMuted,
+                  ),
+                ),
+              ),
+              for (final (tab, icon) in toolTabs)
+                _sidebarTabItem(
+                  label: tab,
+                  icon: icon,
+                  selected: c.selectedTab == tab,
+                  p: p,
+                  onTap: () {
+                    c.selectedTab = tab;
+                    c.openedFolderId = null;
+                    c.openedPlaylistId = null;
+                    c.notifyListeners();
+                    if (closeDrawerOnTap) Navigator.of(context).pop();
+                  },
+                ),
+            ],
           ),
         ),
       ],
@@ -240,7 +334,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             color: selected ? p.accentPrimary : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
@@ -276,6 +370,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   }) {
     const double h = 34;
     final useCompactSearch = isCompact || width < 540;
+    final isLibraryView = c.selectedTab == 'Home' ||
+        c.selectedTab == 'Videos' ||
+        c.selectedTab == 'Music';
 
     return Container(
       height: RewindStyle.topHeaderHeight,
@@ -317,6 +414,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
               alignment: Alignment.center,
               child: Text(
                 c.selectedTab,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textPrimary),
               ),
             ),
@@ -342,7 +441,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                 c.notifyListeners();
               },
             ),
-            if (c.selectedTab != 'Settings' && c.selectedTab != 'Wi-Fi Share') ...[
+            if (isLibraryView) ...[
               const SizedBox(width: 8),
               PopupMenuButton<String>(
                 tooltip: 'Sort By',
@@ -473,7 +572,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
               decoration: InputDecoration(
                 isCollapsed: true,
                 border: InputBorder.none,
-                hintText: 'Search library, videos, audio...',
+                hintText: c.selectedTab == 'Settings'
+                    ? 'Search all Rewind settings...'
+                    : 'Search library, videos, audio...',
                 hintStyle: TextStyle(fontSize: 13, color: p.textMuted),
               ),
             ),
@@ -487,14 +588,34 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     if (c.selectedTab == 'Settings') {
       return SettingsScreen(controller: c, isCompact: isCompact);
     }
-    if (c.selectedTab == 'Wi-Fi Share') {
+    if (c.selectedTab == 'Browse & Wi-Fi Share') {
       return _buildWiFiSharePage(c, p);
     }
     if (c.selectedTab == 'Playlists') {
       return _buildPlaylistsPage(c, p, isCompact: isCompact);
     }
+    if (c.selectedTab == 'Recent Files') {
+      return _buildRecentFilesPage(c, p);
+    }
+    if (c.selectedTab == 'Customize Player') {
+      return _buildToolPlaceholderPage(
+        p,
+        icon: Icons.dashboard_customize_rounded,
+        title: 'Customize Player HUD',
+        subtitle:
+            'Drag, reorder, and toggle Top & Bottom player HUD modules—landing in Pass 2.',
+      );
+    }
+    if (c.selectedTab == 'Hotkeys & Shortcuts') {
+      return _buildToolPlaceholderPage(
+        p,
+        icon: Icons.keyboard_rounded,
+        title: 'Hotkeys & Keyboard Shortcuts',
+        subtitle:
+            'Space (Play/Pause), ←/→ (Skip ±10s), ↑/↓ (Volume), F (Fullscreen), M (Mute), [ / ] (Speed)—full desktop binding coming in Pass 2.',
+      );
+    }
 
-    // Directional slide transition when opening/closing a folder
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 260),
       transitionBuilder: (child, anim) {
@@ -510,7 +631,49 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       },
       child: c.openedFolderId != null
           ? _buildFolderDetailView(c, p, key: ValueKey('folder_${c.openedFolderId}'))
-          : _buildLibraryDashboard(c, p, isCompact: isCompact, key: const ValueKey('library_root')),
+          : _buildLibraryDashboard(
+              c,
+              p,
+              isCompact: isCompact,
+              key: const ValueKey('library_root'),
+            ),
+    );
+  }
+
+  Widget _buildToolPlaceholderPage(
+    RewindThemePalette p, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    return Center(
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 460),
+        margin: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(28),
+        decoration: BoxDecoration(
+          color: p.cardBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: p.border),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 36, color: p.accentPrimary),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.textPrimary),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: p.textSecondary, height: 1.45),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -525,7 +688,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       key: key,
       padding: EdgeInsets.fromLTRB(20, 20, 20, c.currentItem != null ? 96 : 28),
       children: [
-        // Full-width Upload Banner
+        // Full-width Upload Banner matching SwiftUI
         Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
@@ -534,55 +697,72 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: p.border),
           ),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
+          child: Row(
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Add media to Rewind',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.textPrimary),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${c.libraryItems.length} item(s) in library • Powered by libmpv (MKV, ASS, 4K HDR)',
-                    style: TextStyle(fontSize: 12, color: p.textSecondary),
-                  ),
-                ],
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ElevatedButton.icon(
-                    onPressed: c.importMediaFiles,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: p.accentPrimary,
-                      foregroundColor: p.onAccent,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-                    ),
-                    icon: const Icon(Icons.add, size: 16),
-                    label: Text(isCompact ? 'Add' : 'Upload File'),
-                  ),
-                  if (c.libraryItems.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: () => _openFullPlayer(c.libraryItems.first),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: p.textPrimary,
-                        side: BorderSide(color: p.border),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Add media to Rewind',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
                       ),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 16),
-                      label: const Text('Play'),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${c.libraryItems.length} item(s) in library • Import videos or audio from Files',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.textSecondary),
                     ),
                   ],
-                ],
+                ),
               ),
+              const SizedBox(width: 12),
+              if (isCompact) ...[
+                _squareAccentBtn(
+                  icon: Icons.add,
+                  p: p,
+                  onTap: c.importMediaFiles,
+                ),
+                if (c.libraryItems.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  _squareIconBtn(
+                    icon: Icons.play_arrow_rounded,
+                    p: p,
+                    height: 36,
+                    onTap: () => _openFullPlayer(c.libraryItems.first),
+                  ),
+                ],
+              ] else ...[
+                ElevatedButton.icon(
+                  onPressed: c.importMediaFiles,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: p.accentPrimary,
+                    foregroundColor: p.onAccent,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                  ),
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('Upload File'),
+                ),
+                if (c.libraryItems.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => _openFullPlayer(c.libraryItems.first),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: p.textPrimary,
+                      side: BorderSide(color: p.border),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                    label: const Text('Play'),
+                  ),
+                ],
+              ],
             ],
           ),
         ),
@@ -616,7 +796,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                       const SizedBox(width: 6),
                       Text(
                         'New Folder',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.accentReadable),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: p.accentReadable,
+                        ),
                       ),
                     ],
                   ],
@@ -649,7 +833,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         else if (c.settings.viewMode == 'thumbnails')
           LayoutBuilder(
             builder: (context, gridConstraints) {
-              final cols = (gridConstraints.maxWidth / 270).floor().clamp(1, 5);
+              final cols = (gridConstraints.maxWidth / 280).floor().clamp(1, 5);
               return GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
@@ -657,7 +841,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                   crossAxisCount: cols,
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 16,
-                  childAspectRatio: cols == 1 ? 1.75 : 1.38,
+                  childAspectRatio: cols == 1 ? 1.52 : 1.24,
                 ),
                 itemCount: entries.length,
                 itemBuilder: (_, idx) => _buildEntryCard(c, p, entries[idx]),
@@ -684,8 +868,76 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     );
   }
 
+  Widget _squareAccentBtn({
+    required IconData icon,
+    required RewindThemePalette p,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: p.accentPrimary,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(icon, size: 18, color: p.onAccent),
+      ),
+    );
+  }
+
+  Widget _buildThumbnailBox(
+    RewindThemePalette p, {
+    required String? thumbnailPath,
+    required bool isFolder,
+    required bool isCustomFolder,
+    required bool isAudio,
+  }) {
+    if (thumbnailPath != null && File(thumbnailPath).existsSync()) {
+      return Image.file(
+        File(thumbnailPath),
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        errorBuilder: (_, __, ___) => _fallbackThumbGradient(p, isFolder, isCustomFolder, isAudio),
+      );
+    }
+    return _fallbackThumbGradient(p, isFolder, isCustomFolder, isAudio);
+  }
+
+  Widget _fallbackThumbGradient(
+    RewindThemePalette p,
+    bool isFolder,
+    bool isCustomFolder,
+    bool isAudio,
+  ) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [p.secondaryCardBg, p.canvasBg],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Center(
+        child: Icon(
+          isFolder
+              ? (isCustomFolder ? Icons.folder_rounded : Icons.video_collection_rounded)
+              : (isAudio ? Icons.music_note_rounded : Icons.play_circle_fill_rounded),
+          size: 36,
+          color: Colors.white.withOpacity(0.85),
+        ),
+      ),
+    );
+  }
+
   Widget _buildEntryCard(RewindController c, RewindThemePalette p, LibraryDisplayEntry entry) {
     final first = entry.items.isEmpty ? null : entry.items.first;
+    final thumbPath = entry.isFolder ? entry.coverThumbnailPath : first?.thumbnailPath;
+    final totalDur = entry.totalDurationSeconds;
+
     return InkWell(
       onTap: () {
         if (entry.isFolder) {
@@ -702,82 +954,187 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: p.border),
         ),
-        padding: const EdgeInsets.all(12),
+        clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  gradient: LinearGradient(
-                    colors: [p.secondaryCardBg, p.canvasBg],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _buildThumbnailBox(
+                    p,
+                    thumbnailPath: thumbPath,
+                    isFolder: entry.isFolder,
+                    isCustomFolder: entry.isCustomFolder,
+                    isAudio: first?.kind == MediaKind.music,
                   ),
-                ),
-                child: Stack(
-                  children: [
-                    Center(
-                      child: Icon(
-                        entry.isFolder
-                            ? (entry.isCustomFolder ? Icons.folder_rounded : Icons.video_collection_rounded)
-                            : Icons.play_circle_fill_rounded,
-                        size: 36,
-                        color: Colors.white.withOpacity(0.88),
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.transparent,
+                            Colors.transparent,
+                            Colors.black.withOpacity(0.58),
+                          ],
+                        ),
                       ),
                     ),
+                  ),
+                  if (!entry.isFolder && thumbPath != null)
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.45),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 26),
+                      ),
+                    ),
+                  Positioned(
+                    left: 8,
+                    bottom: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.68),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (entry.isFolder) ...[
+                            Icon(
+                              entry.isCustomFolder
+                                  ? Icons.folder_rounded
+                                  : Icons.video_collection_rounded,
+                              size: 11,
+                              color: p.accentPrimary,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          Text(
+                            entry.isFolder
+                                ? '${entry.items.length} items'
+                                : (first?.kind == MediaKind.music ? 'AUDIO' : 'VIDEO'),
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if ((entry.isFolder && totalDur > 0) ||
+                      (!entry.isFolder && (first?.durationSeconds ?? 0) > 0))
                     Positioned(
-                      left: 8,
+                      right: 8,
                       bottom: 8,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                         decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.62),
+                          color: Colors.black.withOpacity(0.72),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          entry.isFolder
-                              ? '${entry.items.length} item(s)'
-                              : (first?.resolution ?? 'MEDIA'),
-                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
+                          formatTimestamp(
+                            Duration(
+                              seconds: (entry.isFolder ? totalDur : first!.durationSeconds).round(),
+                            ),
+                          ),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
-                  ],
-                ),
+                  if (!entry.isFolder && (first?.watchedProgress ?? 0) > 0.01)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(
+                        value: first!.watchedProgress.clamp(0.0, 1.0),
+                        minHeight: 3,
+                        backgroundColor: Colors.white24,
+                        valueColor: AlwaysStoppedAnimation<Color>(p.accentPrimary),
+                      ),
+                    ),
+                ],
               ),
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        entry.isFolder
-                            ? entry.name
-                            : first!.displayTitle(optimised: c.settings.optimiseItemNamesForDisplay),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.textPrimary),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        entry.isFolder
-                            ? (entry.isCustomFolder ? 'Custom Folder' : 'Auto-Grouped Series')
-                            : '${first!.folderLabel} • ${first.fileSizeText}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: p.textSecondary),
-                      ),
-                    ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!entry.isFolder && first != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Text(
+                              first.technicalMetadataLine,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10, color: p.textMuted),
+                            ),
+                          ),
+                        Text(
+                          entry.isFolder
+                              ? entry.name
+                              : first!.displayTitle(optimised: c.settings.optimiseItemNamesForDisplay),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          entry.isFolder
+                              ? (entry.isCustomFolder ? 'Custom Folder' : 'Auto-Grouped Series')
+                              : '${first!.folderLabel} • ${first.fileSizeText}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: p.textSecondary),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                if (!entry.isFolder && first != null) _itemOptionsMenu(c, p, first),
-              ],
+                  if (entry.isFolder && entry.nextUnwatchedItem != null)
+                    InkWell(
+                      onTap: () => _openFullPlayer(
+                        entry.nextUnwatchedItem!,
+                        queue: entry.items,
+                      ),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: p.accentPrimary,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(Icons.play_arrow_rounded, size: 18, color: p.onAccent),
+                      ),
+                    )
+                  else if (!entry.isFolder && first != null)
+                    _itemOptionsMenu(c, p, first),
+                ],
+              ),
             ),
           ],
         ),
@@ -787,6 +1144,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
 
   Widget _buildEntryListRow(RewindController c, RewindThemePalette p, LibraryDisplayEntry entry) {
     final first = entry.items.isEmpty ? null : entry.items.first;
+    final thumbPath = entry.isFolder ? entry.coverThumbnailPath : first?.thumbnailPath;
     return ListTile(
       onTap: () {
         if (entry.isFolder) {
@@ -796,17 +1154,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           _openFullPlayer(first);
         }
       },
-      leading: Container(
-        width: 44,
-        height: 36,
-        decoration: BoxDecoration(
-          color: p.chipBg,
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: Icon(
-          entry.isFolder ? Icons.folder_rounded : Icons.movie_rounded,
-          color: p.accentReadable,
-          size: 18,
+      leading: ClipRRect(
+        borderRadius: BorderRadius.circular(7),
+        child: SizedBox(
+          width: 54,
+          height: 36,
+          child: _buildThumbnailBox(
+            p,
+            thumbnailPath: thumbPath,
+            isFolder: entry.isFolder,
+            isCustomFolder: entry.isCustomFolder,
+            isAudio: first?.kind == MediaKind.music,
+          ),
         ),
       ),
       title: Text(
@@ -819,8 +1178,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       ),
       subtitle: Text(
         entry.isFolder
-            ? '${entry.items.length} items'
-            : '${first!.folderLabel} • ${first.fileSizeText}',
+            ? '${entry.items.length} items${entry.totalDurationSeconds > 0 ? ' • ${formatTimestamp(Duration(seconds: entry.totalDurationSeconds.round()))}' : ''}'
+            : '${first!.technicalMetadataLine} • ${first.fileSizeText}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 11, color: p.textSecondary),
       ),
       trailing: !entry.isFolder && first != null
@@ -835,8 +1196,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       onSelected: (action) {
         if (action == 'play') {
           _openFullPlayer(item);
+        } else if (action == 'restart') {
+          _openFullPlayer(item, startFromBeginning: true);
         } else if (action == 'pin') {
           c.togglePin(item);
+        } else if (action == 'watched') {
+          c.toggleWatched(item);
         } else if (action == 'remove') {
           c.removeItem(item);
         } else if (action.startsWith('folder:')) {
@@ -847,7 +1212,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       },
       itemBuilder: (_) => [
         const PopupMenuItem(value: 'play', child: Text('Play')),
+        if (item.lastPlayedPositionSeconds > 5)
+          const PopupMenuItem(value: 'restart', child: Text('Play from Beginning')),
         PopupMenuItem(value: 'pin', child: Text(item.isPinned ? 'Unpin' : 'Pin to Sidebar')),
+        PopupMenuItem(
+          value: 'watched',
+          child: Text(item.isWatched ? 'Mark Unwatched' : 'Mark Watched'),
+        ),
         for (final f in c.customFolders)
           PopupMenuItem(value: 'folder:${f.id}', child: Text('Move to "${f.name}"')),
         for (final pl in c.playlists)
@@ -889,14 +1260,29 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
               icon: Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: p.accentReadable),
             ),
             Expanded(
-              child: Text(
-                entry.name,
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.textPrimary),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entry.name,
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.textPrimary),
+                  ),
+                  Text(
+                    '${entry.items.length} item(s)${entry.totalDurationSeconds > 0 ? ' • ${formatTimestamp(Duration(seconds: entry.totalDurationSeconds.round()))}' : ''}',
+                    style: TextStyle(fontSize: 11, color: p.textSecondary),
+                  ),
+                ],
               ),
             ),
-            if (entry.items.isNotEmpty)
+            if (entry.isCustomFolder)
+              IconButton(
+                tooltip: 'Delete Folder',
+                onPressed: () => c.deleteCustomFolder(entry.id.replaceFirst('custom:', '')),
+                icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
+              ),
+            if (entry.nextUnwatchedItem != null)
               ElevatedButton.icon(
-                onPressed: () => _openFullPlayer(entry.items.first, queue: entry.items),
+                onPressed: () => _openFullPlayer(entry.nextUnwatchedItem!, queue: entry.items),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: p.accentPrimary,
                   foregroundColor: p.onAccent,
@@ -919,16 +1305,46 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
               for (var i = 0; i < entry.items.length; i++) ...[
                 ListTile(
                   onTap: () => _openFullPlayer(entry.items[i], queue: entry.items),
-                  leading: Icon(Icons.play_circle_outline_rounded, color: p.accentReadable),
+                  leading: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: SizedBox(
+                      width: 56,
+                      height: 36,
+                      child: _buildThumbnailBox(
+                        p,
+                        thumbnailPath: entry.items[i].thumbnailPath,
+                        isFolder: false,
+                        isCustomFolder: false,
+                        isAudio: entry.items[i].kind == MediaKind.music,
+                      ),
+                    ),
+                  ),
                   title: Text(
                     entry.items[i].displayTitle(optimised: c.settings.optimiseItemNamesForDisplay),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textPrimary),
                   ),
-                  subtitle: Text(
-                    entry.items[i].fileSizeText,
-                    style: TextStyle(fontSize: 11, color: p.textSecondary),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${entry.items[i].technicalMetadataLine} • ${entry.items[i].fileSizeText}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: p.textSecondary),
+                      ),
+                      if (entry.items[i].watchedProgress > 0.01)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: LinearProgressIndicator(
+                            value: entry.items[i].watchedProgress.clamp(0.0, 1.0),
+                            minHeight: 2.5,
+                            backgroundColor: p.chipBg,
+                            valueColor: AlwaysStoppedAnimation<Color>(p.accentPrimary),
+                          ),
+                        ),
+                    ],
                   ),
                   trailing: _itemOptionsMenu(c, p, entry.items[i]),
                 ),
@@ -941,9 +1357,97 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     );
   }
 
-  Widget _buildPlaylistsPage(RewindController c, RewindThemePalette p, {required bool isCompact}) {
+  Widget _buildRecentFilesPage(RewindController c, RewindThemePalette p) {
+    final recents = c.recentItems;
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.fromLTRB(20, 20, 20, c.currentItem != null ? 96 : 28),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Recent Files',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.textPrimary),
+              ),
+            ),
+            if (recents.isNotEmpty)
+              TextButton.icon(
+                onPressed: c.clearRecentHistory,
+                icon: const Icon(Icons.delete_sweep_rounded, size: 16),
+                label: const Text('Clear'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (recents.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(28),
+            decoration: BoxDecoration(
+              color: p.cardBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.border),
+            ),
+            child: Text(
+              'Videos and tracks you play will appear here with saved resume timestamps.',
+              style: TextStyle(fontSize: 13, color: p.textSecondary),
+            ),
+          )
+        else
+          Container(
+            decoration: BoxDecoration(
+              color: p.cardBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.border),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < recents.length; i++) ...[
+                  ListTile(
+                    onTap: () => _openFullPlayer(recents[i], queue: recents),
+                    leading: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: SizedBox(
+                        width: 56,
+                        height: 36,
+                        child: _buildThumbnailBox(
+                          p,
+                          thumbnailPath: recents[i].thumbnailPath,
+                          isFolder: false,
+                          isCustomFolder: false,
+                          isAudio: recents[i].kind == MediaKind.music,
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      recents[i].displayTitle(optimised: c.settings.optimiseItemNamesForDisplay),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textPrimary),
+                    ),
+                    subtitle: Text(
+                      recents[i].lastPlayedPositionSeconds > 5
+                          ? 'Resume at ${formatTimestamp(Duration(seconds: recents[i].lastPlayedPositionSeconds.round()))} • ${recents[i].fileSizeText}'
+                          : recents[i].fileSizeText,
+                      style: TextStyle(fontSize: 11, color: p.textSecondary),
+                    ),
+                    trailing: _itemOptionsMenu(c, p, recents[i]),
+                  ),
+                  if (i < recents.length - 1) Divider(height: 1, color: p.divider),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildPlaylistsPage(
+    RewindController c,
+    RewindThemePalette p, {
+    required bool isCompact,
+  }) {
+    return ListView(
+      padding: EdgeInsets.fromLTRB(20, 20, 20, c.currentItem != null ? 96 : 28),
       children: [
         Row(
           children: [
@@ -990,23 +1494,38 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
               ),
               child: ListTile(
                 leading: Icon(Icons.queue_music_rounded, color: p.accentReadable),
-                title: Text(pl.name, style: TextStyle(fontWeight: FontWeight.w700, color: p.textPrimary)),
-                subtitle: Text('${pl.itemPaths.length} item(s)', style: TextStyle(color: p.textSecondary)),
-                trailing: ElevatedButton(
-                  onPressed: () {
-                    final matched = c.libraryItems
-                        .where((i) => pl.itemPaths.contains(i.filePath))
-                        .toList();
-                    if (matched.isNotEmpty) {
-                      _openFullPlayer(matched.first, queue: matched);
-                    }
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: p.accentPrimary,
-                    foregroundColor: p.onAccent,
-                    elevation: 0,
-                  ),
-                  child: const Text('Play'),
+                title: Text(
+                  pl.name,
+                  style: TextStyle(fontWeight: FontWeight.w700, color: p.textPrimary),
+                ),
+                subtitle: Text(
+                  '${pl.itemPaths.length} item(s)',
+                  style: TextStyle(color: p.textSecondary),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      onPressed: () => c.deletePlaylist(pl.id),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.redAccent),
+                    ),
+                    ElevatedButton(
+                      onPressed: () {
+                        final matched = c.libraryItems
+                            .where((i) => pl.itemPaths.contains(i.filePath))
+                            .toList();
+                        if (matched.isNotEmpty) {
+                          _openFullPlayer(matched.first, queue: matched);
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: p.accentPrimary,
+                        foregroundColor: p.onAccent,
+                        elevation: 0,
+                      ),
+                      child: const Text('Play'),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -1035,7 +1554,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                   Expanded(
                     child: Text(
                       'Sharing via Wi-Fi',
-                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.textPrimary),
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
                     ),
                   ),
                   Switch(
@@ -1059,67 +1582,103 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     );
   }
 
-  Widget _buildMiniPlayer(RewindController c, RewindThemePalette p, {required bool isCompact}) {
+  Widget _buildMiniPlayer(
+    RewindController c,
+    RewindThemePalette p, {
+    required bool isCompact,
+  }) {
     final item = c.currentItem!;
+    final progress = c.duration.inMilliseconds > 0
+        ? (c.position.inMilliseconds / c.duration.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
+
     return RewindGlassBox(
       borderRadius: 14,
       enabled: c.settings.enableLiquidGlass,
       fallbackColor: p.cardBg,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Row(
+      padding: EdgeInsets.zero,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          InkWell(
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => PlayerScreen(controller: c)),
-            ),
-            child: Container(
-              width: isCompact ? 44 : 60,
-              height: 36,
-              decoration: BoxDecoration(
-                color: p.secondaryCardBg,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Icon(Icons.movie_rounded, size: 18, color: p.accentReadable),
-            ),
+          LinearProgressIndicator(
+            value: progress,
+            minHeight: 2.5,
+            backgroundColor: Colors.transparent,
+            valueColor: AlwaysStoppedAnimation<Color>(p.accentPrimary),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: InkWell(
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => PlayerScreen(controller: c)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    item.displayTitle(optimised: c.settings.optimiseItemNamesForDisplay),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: p.textPrimary),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Row(
+              children: [
+                InkWell(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => PlayerScreen(controller: c)),
                   ),
-                  Text(
-                    '${formatTimestamp(c.position)} / ${formatTimestamp(c.duration)}',
-                    style: TextStyle(fontSize: 10, color: p.textSecondary),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: SizedBox(
+                      width: isCompact ? 46 : 62,
+                      height: 36,
+                      child: _buildThumbnailBox(
+                        p,
+                        thumbnailPath: item.thumbnailPath,
+                        isFolder: false,
+                        isCustomFolder: false,
+                        isAudio: item.kind == MediaKind.music,
+                      ),
+                    ),
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: InkWell(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => PlayerScreen(controller: c)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          item.displayTitle(optimised: c.settings.optimiseItemNamesForDisplay),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          '${formatTimestamp(c.position)} / ${formatTimestamp(c.duration)}',
+                          style: TextStyle(fontSize: 10, color: p.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (!isCompact)
+                  IconButton(
+                    onPressed: c.previousTrack,
+                    icon: Icon(Icons.skip_previous_rounded, color: p.textPrimary),
+                  ),
+                IconButton(
+                  onPressed: c.togglePlayPause,
+                  icon: Icon(
+                    c.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    color: p.accentPrimary,
+                  ),
+                ),
+                IconButton(
+                  onPressed: c.nextTrack,
+                  icon: Icon(Icons.skip_next_rounded, color: p.textPrimary),
+                ),
+                IconButton(
+                  onPressed: c.closeMiniPlayer,
+                  icon: Icon(Icons.close_rounded, size: 18, color: p.textSecondary),
+                ),
+              ],
             ),
-          ),
-          IconButton(
-            onPressed: c.togglePlayPause,
-            icon: Icon(
-              c.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              color: p.accentPrimary,
-            ),
-          ),
-          IconButton(
-            onPressed: c.nextTrack,
-            icon: Icon(Icons.skip_next_rounded, color: p.textPrimary),
-          ),
-          IconButton(
-            onPressed: c.closeMiniPlayer,
-            icon: Icon(Icons.close_rounded, size: 18, color: p.textSecondary),
           ),
         ],
       ),
@@ -1170,7 +1729,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                 const SizedBox(width: 8),
                 Text(
                   c.toastMessage!,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
                 ),
               ],
             ),
@@ -1186,7 +1749,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('New Custom Folder'),
-        content: TextField(controller: ctrl, autofocus: true, decoration: const InputDecoration(hintText: 'Folder name')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Folder name'),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           ElevatedButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Create')),
@@ -1204,7 +1771,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('New Playlist'),
-        content: TextField(controller: ctrl, autofocus: true, decoration: const InputDecoration(hintText: 'Playlist name')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Playlist name'),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           ElevatedButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Create')),
