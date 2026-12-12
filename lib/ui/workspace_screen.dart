@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../models/media_models.dart';
 import '../state/rewind_controller.dart';
 import '../theme/rewind_theme.dart';
+import 'customize_hud_screen.dart';
+import 'hotkeys_screen.dart';
 import 'player_screen.dart';
 import 'settings_screen.dart';
 
@@ -598,22 +600,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       return _buildRecentFilesPage(c, p);
     }
     if (c.selectedTab == 'Customize Player') {
-      return _buildToolPlaceholderPage(
-        p,
-        icon: Icons.dashboard_customize_rounded,
-        title: 'Customize Player HUD',
-        subtitle:
-            'Drag, reorder, and toggle Top & Bottom player HUD modules—landing in Pass 2.',
-      );
+      return CustomizeHudScreen(controller: c);
     }
     if (c.selectedTab == 'Hotkeys & Shortcuts') {
-      return _buildToolPlaceholderPage(
-        p,
-        icon: Icons.keyboard_rounded,
-        title: 'Hotkeys & Keyboard Shortcuts',
-        subtitle:
-            'Space (Play/Pause), ←/→ (Skip ±10s), ↑/↓ (Volume), F (Fullscreen), M (Mute), [ / ] (Speed)—full desktop binding coming in Pass 2.',
-      );
+      return HotkeysScreen(controller: c);
     }
 
     return AnimatedSwitcher(
@@ -637,43 +627,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
               isCompact: isCompact,
               key: const ValueKey('library_root'),
             ),
-    );
-  }
-
-  Widget _buildToolPlaceholderPage(
-    RewindThemePalette p, {
-    required IconData icon,
-    required String title,
-    required String subtitle,
-  }) {
-    return Center(
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 460),
-        margin: const EdgeInsets.all(24),
-        padding: const EdgeInsets.all(28),
-        decoration: BoxDecoration(
-          color: p.cardBg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: p.border),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 36, color: p.accentPrimary),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.textPrimary),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: p.textSecondary, height: 1.45),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -969,6 +922,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                     isCustomFolder: entry.isCustomFolder,
                     isAudio: first?.kind == MediaKind.music,
                   ),
+                  // Subtle bottom scrim for badge legibility
                   Positioned.fill(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
@@ -996,6 +950,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                         child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 26),
                       ),
                     ),
+                  // Bottom-left badge (Series count or Media kind)
                   Positioned(
                     left: 8,
                     bottom: 8,
@@ -1032,6 +987,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                       ),
                     ),
                   ),
+                  // Bottom-right duration pill
                   if ((entry.isFolder && totalDur > 0) ||
                       (!entry.isFolder && (first?.durationSeconds ?? 0) > 0))
                     Positioned(
@@ -1057,6 +1013,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                         ),
                       ),
                     ),
+                  // Watched progress bar along bottom edge for single items
                   if (!entry.isFolder && (first?.watchedProgress ?? 0) > 0.01)
                     Positioned(
                       left: 0,
