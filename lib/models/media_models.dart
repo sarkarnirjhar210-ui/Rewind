@@ -13,7 +13,12 @@ class MediaItem {
   final int fileSizeBytes;
   double durationSeconds;
   double watchedProgress;
+  double lastPlayedPositionSeconds;
+  int? lastPlayedTimestampMs;
   String resolution;
+  int audioTrackCount;
+  int subtitleTrackCount;
+  String? thumbnailPath;
   bool isPinned;
 
   MediaItem({
@@ -25,9 +30,16 @@ class MediaItem {
     required this.fileSizeBytes,
     this.durationSeconds = 0,
     this.watchedProgress = 0,
+    this.lastPlayedPositionSeconds = 0,
+    this.lastPlayedTimestampMs,
     this.resolution = 'Media',
+    this.audioTrackCount = 1,
+    this.subtitleTrackCount = 0,
+    this.thumbnailPath,
     this.isPinned = false,
   });
+
+  bool get isWatched => watchedProgress >= 0.92;
 
   String get fileSizeText {
     final mb = fileSizeBytes / (1024.0 * 1024.0);
@@ -35,6 +47,16 @@ class MediaItem {
       return '${(mb / 1024.0).toStringAsFixed(2)} GB';
     }
     return '${mb.toStringAsFixed(1)} MB';
+  }
+
+  String get technicalMetadataLine {
+    if (kind == MediaKind.music) {
+      return 'AUDIO • $audioTrackCount Track${audioTrackCount == 1 ? '' : 's'}';
+    }
+    final subLabel = subtitleTrackCount == 0
+        ? 'No Sub'
+        : '$subtitleTrackCount Sub${subtitleTrackCount == 1 ? '' : 's'}';
+    return '$resolution • $audioTrackCount Audio • $subLabel';
   }
 
   String displayTitle({required bool optimised}) {
@@ -50,7 +72,6 @@ class MediaItem {
   /// VLC-style smart anime/series folder inference matching Rewind iPadOS.
   String? get inferredSeriesFolderName {
     var s = p.basenameWithoutExtension(title);
-    // Strip leading release group prefixes like AnimePahe_, [SubsPlease], etc.
     s = s.replaceAll(RegExp(r'^\[[^\]]+\][\s_\-]*'), '');
     s = s.replaceAll(
       RegExp(
@@ -60,12 +81,14 @@ class MediaItem {
       '',
     );
     s = s.replaceAll(RegExp(r'[_\.]+'), ' ');
-    // Cut at episode / season / quality markers
     final markers = [
       RegExp(r'\s*-\s*\d{1,4}\b.*'),
       RegExp(r'\bS\d{1,2}\s*E\d{1,3}\b.*', caseSensitive: false),
       RegExp(r'\b(?:Ep|Episode|Part|Lecture|Ch)\s*\d{1,4}\b.*', caseSensitive: false),
-      RegExp(r'\b(?:2160p|1080p|720p|480p|4K|HDR|BD|WebRip|x264|x265|HEVC|VP9|AV1)\b.*', caseSensitive: false),
+      RegExp(
+        r'\b(?:2160p|1080p|720p|480p|4K|HDR|BD|WebRip|x264|x265|HEVC|VP9|AV1)\b.*',
+        caseSensitive: false,
+      ),
       RegExp(r'\[[^\]]*\].*'),
     ];
     for (final m in markers) {
@@ -74,6 +97,33 @@ class MediaItem {
     s = s.replaceAll(RegExp(r'[\s\-]+$'), '').trim();
     if (s.length < 3) return null;
     return s;
+  }
+
+  Map<String, dynamic> toCacheJson() => {
+        'durationSeconds': durationSeconds,
+        'watchedProgress': watchedProgress,
+        'lastPlayedPositionSeconds': lastPlayedPositionSeconds,
+        'lastPlayedTimestampMs': lastPlayedTimestampMs,
+        'resolution': resolution,
+        'audioTrackCount': audioTrackCount,
+        'subtitleTrackCount': subtitleTrackCount,
+        'thumbnailPath': thumbnailPath,
+      };
+
+  void applyCacheJson(Map<String, dynamic> m) {
+    durationSeconds = (m['durationSeconds'] as num?)?.toDouble() ?? durationSeconds;
+    watchedProgress = (m['watchedProgress'] as num?)?.toDouble() ?? watchedProgress;
+    lastPlayedPositionSeconds =
+        (m['lastPlayedPositionSeconds'] as num?)?.toDouble() ?? lastPlayedPositionSeconds;
+    lastPlayedTimestampMs = (m['lastPlayedTimestampMs'] as num?)?.toInt() ?? lastPlayedTimestampMs;
+    if (m['resolution'] is String && (m['resolution'] as String).isNotEmpty) {
+      resolution = m['resolution'] as String;
+    }
+    audioTrackCount = (m['audioTrackCount'] as num?)?.toInt() ?? audioTrackCount;
+    subtitleTrackCount = (m['subtitleTrackCount'] as num?)?.toInt() ?? subtitleTrackCount;
+    if (m['thumbnailPath'] is String && (m['thumbnailPath'] as String).isNotEmpty) {
+      thumbnailPath = m['thumbnailPath'] as String;
+    }
   }
 
   static int naturalCompare(String a, String b) {
@@ -169,6 +219,26 @@ class LibraryDisplayEntry {
     required this.name,
     required this.items,
   });
+
+  double get totalDurationSeconds =>
+      items.fold<double>(0.0, (sum, item) => sum + item.durationSeconds);
+
+  String? get coverThumbnailPath {
+    for (final item in items) {
+      if (item.thumbnailPath != null && item.thumbnailPath!.isNotEmpty) {
+        return item.thumbnailPath;
+      }
+    }
+    return null;
+  }
+
+  MediaItem? get nextUnwatchedItem {
+    if (items.isEmpty) return null;
+    for (final item in items) {
+      if (!item.isWatched) return item;
+    }
+    return items.first;
+  }
 }
 
 class RewindSettings {
@@ -179,12 +249,13 @@ class RewindSettings {
   String viewMode; // thumbnails, list
   String sortOption; // Unwatched First, Title (A-Z), Recently Added
   double defaultPlaybackSpeed;
+  String resumePlaybackMode; // Always, Ask, Never
   bool autoPlayNextItem;
   bool optimiseItemNamesForDisplay;
   bool disableAutoMediaGrouping;
   bool enableLiquidGlass;
   String toastDisplayMode; // Off, Minimal, Full
-  String toastPosition; // Top Left, Middle-Top, Top Right, Center, Bottom Left, Middle-Bottom, Bottom Right
+  String toastPosition;
   bool timeStretchAudio;
   bool isEQEnabled; // OFF by default
   String selectedEQPresetName;
@@ -205,6 +276,7 @@ class RewindSettings {
     this.viewMode = 'thumbnails',
     this.sortOption = 'Unwatched First',
     this.defaultPlaybackSpeed = 1.0,
+    this.resumePlaybackMode = 'Always',
     this.autoPlayNextItem = true,
     this.optimiseItemNamesForDisplay = false,
     this.disableAutoMediaGrouping = false,
@@ -232,6 +304,7 @@ class RewindSettings {
         'viewMode': viewMode,
         'sortOption': sortOption,
         'defaultPlaybackSpeed': defaultPlaybackSpeed,
+        'resumePlaybackMode': resumePlaybackMode,
         'autoPlayNextItem': autoPlayNextItem,
         'optimiseItemNamesForDisplay': optimiseItemNamesForDisplay,
         'disableAutoMediaGrouping': disableAutoMediaGrouping,
@@ -262,6 +335,7 @@ class RewindSettings {
       viewMode: m['viewMode'] ?? 'thumbnails',
       sortOption: m['sortOption'] ?? 'Unwatched First',
       defaultPlaybackSpeed: (m['defaultPlaybackSpeed'] as num?)?.toDouble() ?? 1.0,
+      resumePlaybackMode: m['resumePlaybackMode'] ?? 'Always',
       autoPlayNextItem: m['autoPlayNextItem'] ?? true,
       optimiseItemNamesForDisplay: m['optimiseItemNamesForDisplay'] ?? false,
       disableAutoMediaGrouping: m['disableAutoMediaGrouping'] ?? false,
