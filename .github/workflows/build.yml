@@ -18,9 +18,56 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Generate Android Runner, Patch SDK 36 & Build APK
+      - name: Generate Android Runner, OG Rewind App Icon & Build APK
         run: |
           flutter create --org com.rewind.player --project-name rewind --platforms=android .
+          python3 -m pip install --quiet pillow
+          python3 - << 'PYEOF'
+          import os, shutil
+          from PIL import Image, ImageDraw
+
+          def render_og_icon(size=1024):
+              img = Image.new("RGBA", (size, size), (158, 142, 138, 255))
+              d = ImageDraw.Draw(img)
+              s = size
+              # Cream rounded cassette shell (#F7F5EE)
+              shell_w, shell_h = int(s * 0.78), int(s * 0.54)
+              sx = (s - shell_w) // 2
+              sy = (s - shell_h) // 2
+              d.rounded_rectangle([sx, sy, sx + shell_w, sy + shell_h], radius=int(shell_h * 0.14), fill=(247, 245, 238, 255))
+              # Left reel: warm taupe circle + two charcoal rewind triangles
+              reel_y = sy + int(shell_h * 0.44)
+              reel_r = int(shell_h * 0.255)
+              lx = sx + int(shell_w * 0.285)
+              d.ellipse([lx - reel_r, reel_y - reel_r, lx + reel_r, reel_y + reel_r], fill=(158, 142, 138, 255))
+              tw, th = reel_r * 0.56, reel_r * 0.66
+              charcoal = (33, 33, 33, 255)
+              d.polygon([(lx - tw * 0.88, reel_y), (lx - tw * 0.02, reel_y - th * 0.52), (lx - tw * 0.02, reel_y + th * 0.52)], fill=charcoal)
+              d.polygon([(lx - tw * 0.06, reel_y), (lx + tw * 0.80, reel_y - th * 0.52), (lx + tw * 0.80, reel_y + th * 0.52)], fill=charcoal)
+              # Right reel: dark charcoal ring with cream center hole
+              rx = sx + int(shell_w * 0.715)
+              d.ellipse([rx - reel_r, reel_y - reel_r, rx + reel_r, reel_y + reel_r], fill=charcoal)
+              ir = int(reel_r * 0.41)
+              d.ellipse([rx - ir, reel_y - ir, rx + ir, reel_y + ir], fill=(247, 245, 238, 255))
+              # Bottom trapezoid cutout
+              d.polygon([
+                  (sx + shell_w * 0.245, sy + shell_h),
+                  (sx + shell_w * 0.315, sy + shell_h * 0.77),
+                  (sx + shell_w * 0.685, sy + shell_h * 0.77),
+                  (sx + shell_w * 0.755, sy + shell_h),
+              ], fill=charcoal)
+              return img
+
+          icon = render_og_icon(1024)
+          res = "android/app/src/main/res"
+          anydpi = os.path.join(res, "mipmap-anydpi-v26")
+          if os.path.isdir(anydpi):
+              shutil.rmtree(anydpi)
+          for folder, px in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)]:
+              out_dir = os.path.join(res, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              icon.resize((px, px), Image.LANCZOS).save(os.path.join(out_dir, "ic_launcher.png"))
+          PYEOF
           echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
           sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/g' android/app/build.gradle.kts
           cat << 'EOF' >> android/build.gradle.kts
@@ -53,10 +100,35 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Generate Windows Runner & Build
+      - name: Generate Windows Runner, OG Rewind App Icon & Build
         shell: pwsh
         run: |
           flutter create --org com.rewind.player --project-name rewind --platforms=windows .
+          python -m pip install --quiet pillow
+          @'
+          from PIL import Image, ImageDraw
+          size = 512
+          img = Image.new("RGBA", (size, size), (158, 142, 138, 255))
+          d = ImageDraw.Draw(img)
+          s = size
+          shell_w, shell_h = int(s * 0.78), int(s * 0.54)
+          sx, sy = (s - shell_w) // 2, (s - shell_h) // 2
+          d.rounded_rectangle([sx, sy, sx + shell_w, sy + shell_h], radius=int(shell_h * 0.14), fill=(247, 245, 238, 255))
+          reel_y, reel_r = sy + int(shell_h * 0.44), int(shell_h * 0.255)
+          lx, rx = sx + int(shell_w * 0.285), sx + int(shell_w * 0.715)
+          charcoal = (33, 33, 33, 255)
+          d.ellipse([lx - reel_r, reel_y - reel_r, lx + reel_r, reel_y + reel_r], fill=(158, 142, 138, 255))
+          tw, th = reel_r * 0.56, reel_r * 0.66
+          d.polygon([(lx - tw * 0.88, reel_y), (lx - tw * 0.02, reel_y - th * 0.52), (lx - tw * 0.02, reel_y + th * 0.52)], fill=charcoal)
+          d.polygon([(lx - tw * 0.06, reel_y), (lx + tw * 0.80, reel_y - th * 0.52), (lx + tw * 0.80, reel_y + th * 0.52)], fill=charcoal)
+          d.ellipse([rx - reel_r, reel_y - reel_r, rx + reel_r, reel_y + reel_r], fill=charcoal)
+          ir = int(reel_r * 0.41)
+          d.ellipse([rx - ir, reel_y - ir, rx + ir, reel_y + ir], fill=(247, 245, 238, 255))
+          d.polygon([(sx + shell_w * 0.245, sy + shell_h), (sx + shell_w * 0.315, sy + shell_h * 0.77), (sx + shell_w * 0.685, sy + shell_h * 0.77), (sx + shell_w * 0.755, sy + shell_h)], fill=charcoal)
+          img.save("windows/runner/resources/app_icon.ico", format="ICO", sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])
+          '@ | Set-Content -Encoding utf8 gen_win_icon.py
+          python gen_win_icon.py
+          Remove-Item gen_win_icon.py
           flutter pub get
           flutter build windows --release
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Rewind-Windows.zip
@@ -73,13 +145,35 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Install Linux Dependencies & Build
+      - name: Install Linux Dependencies, OG Rewind Icon & Build
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libmpv-dev mpv
           flutter create --org com.rewind.player --project-name rewind --platforms=linux .
           flutter pub get
           flutter build linux --release
+          python3 -m pip install --quiet pillow
+          python3 - << 'PYEOF'
+          from PIL import Image, ImageDraw
+          s = 512
+          img = Image.new("RGBA", (s, s), (158, 142, 138, 255))
+          d = ImageDraw.Draw(img)
+          shell_w, shell_h = int(s * 0.78), int(s * 0.54)
+          sx, sy = (s - shell_w) // 2, (s - shell_h) // 2
+          d.rounded_rectangle([sx, sy, sx + shell_w, sy + shell_h], radius=int(shell_h * 0.14), fill=(247, 245, 238, 255))
+          reel_y, reel_r = sy + int(shell_h * 0.44), int(shell_h * 0.255)
+          lx, rx = sx + int(shell_w * 0.285), sx + int(shell_w * 0.715)
+          charcoal = (33, 33, 33, 255)
+          d.ellipse([lx - reel_r, reel_y - reel_r, lx + reel_r, reel_y + reel_r], fill=(158, 142, 138, 255))
+          tw, th = reel_r * 0.56, reel_r * 0.66
+          d.polygon([(lx - tw * 0.88, reel_y), (lx - tw * 0.02, reel_y - th * 0.52), (lx - tw * 0.02, reel_y + th * 0.52)], fill=charcoal)
+          d.polygon([(lx - tw * 0.06, reel_y), (lx + tw * 0.80, reel_y - th * 0.52), (lx + tw * 0.80, reel_y + th * 0.52)], fill=charcoal)
+          d.ellipse([rx - reel_r, reel_y - reel_r, rx + reel_r, reel_y + reel_r], fill=charcoal)
+          ir = int(reel_r * 0.41)
+          d.ellipse([rx - ir, reel_y - ir, rx + ir, reel_y + ir], fill=(247, 245, 238, 255))
+          d.polygon([(sx + shell_w * 0.245, sy + shell_h), (sx + shell_w * 0.315, sy + shell_h * 0.77), (sx + shell_w * 0.685, sy + shell_h * 0.77), (sx + shell_w * 0.755, sy + shell_h)], fill=charcoal)
+          img.save("build/linux/x64/release/bundle/rewind.png")
+          PYEOF
           tar -czf Rewind-Linux.tar.gz -C build/linux/x64/release/bundle .
       - uses: actions/upload-artifact@v4
         with:
