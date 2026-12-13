@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 import '../state/rewind_controller.dart';
 import '../theme/rewind_theme.dart';
 
@@ -9,7 +10,7 @@ class _SettingEntry {
   const _SettingEntry(this.keywords, this.widget);
 }
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   final RewindController controller;
   final bool isCompact;
 
@@ -18,6 +19,14 @@ class SettingsScreen extends StatelessWidget {
     required this.controller,
     required this.isCompact,
   });
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool _hardwareDecoding = true;
+  double _defaultSubScale = 1.0;
 
   bool _matches(String query, String keywords) {
     if (query.isEmpty) return true;
@@ -29,12 +38,20 @@ class SettingsScreen extends StatelessWidget {
     return true;
   }
 
+  Future<void> _setMpvProp(String key, String value) async {
+    final platform = widget.controller.player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty(key, value);
+      } catch (_) {}
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final c = controller;
+    final c = widget.controller;
     final p = c.paletteFor(MediaQuery.platformBrightnessOf(context));
     final q = c.searchQuery.trim();
-
     final sections = <Widget>[];
 
     void addSection(String title, IconData icon, List<_SettingEntry> entries) {
@@ -48,12 +65,12 @@ class SettingsScreen extends StatelessWidget {
           children: [
             for (var i = 0; i < matched.length; i++) ...[
               matched[i].widget,
-              if (i < matched.length - 1) Divider(height: 18, color: p.divider),
+              if (i < matched.length - 1) Divider(height: 14, color: p.divider),
             ],
           ],
         ),
       );
-      sections.add(const SizedBox(height: 16));
+      sections.add(const SizedBox(height: 11));
     }
 
     // 1. Appearance & Accent Colour
@@ -64,15 +81,16 @@ class SettingsScreen extends StatelessWidget {
           title: 'Appearance',
           subtitle: 'Switch between Automatic, Dark, and Light theme',
           p: p,
-          control: SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'Automatic', label: Text('Auto')),
-              ButtonSegment(value: 'Dark', label: Text('Dark')),
-              ButtonSegment(value: 'Light', label: Text('Light')),
+          control: _pillSegmented<String>(
+            options: const [
+              ('Automatic', 'Auto'),
+              ('Dark', 'Dark'),
+              ('Light', 'Light'),
             ],
-            selected: {c.settings.appearanceMode},
-            onSelectionChanged: (s) {
-              c.settings.appearanceMode = s.first;
+            selected: c.settings.appearanceMode,
+            p: p,
+            onSelected: (v) {
+              c.settings.appearanceMode = v;
               c.saveSettings();
               c.notifyListeners();
             },
@@ -87,7 +105,7 @@ class SettingsScreen extends StatelessWidget {
         'liquid glass blur translucent floating hud surface',
         _toggleRow(
           title: 'Liquid Glass floating surfaces',
-          subtitle: 'Translucent glass blur on player HUD, mini-player, and toasts',
+          subtitle: 'Translucent blur on player HUD, mini-player, and toasts',
           value: c.settings.enableLiquidGlass,
           p: p,
           onChanged: (v) {
@@ -97,10 +115,32 @@ class SettingsScreen extends StatelessWidget {
           },
         ),
       ),
+      _SettingEntry(
+        'toast notifications banners mode off minimal full position',
+        _adaptiveRow(
+          title: 'Toast notifications',
+          subtitle: 'Display feedback pills for playback and library actions',
+          p: p,
+          control: _pillSegmented<String>(
+            options: const [
+              ('Off', 'Off'),
+              ('Minimal', 'Minimal'),
+              ('Full', 'Full'),
+            ],
+            selected: c.settings.toastDisplayMode,
+            p: p,
+            onSelected: (v) {
+              c.settings.toastDisplayMode = v;
+              c.saveSettings();
+              c.notifyListeners();
+            },
+          ),
+        ),
+      ),
     ]);
 
-    // 2. Playback & Audio
-    addSection('Playback & Audio', Icons.play_circle_outline_rounded, [
+    // 2. Playback & Video
+    addSection('Playback & Video', Icons.play_circle_outline_rounded, [
       _SettingEntry(
         'default playback speed rate tempo fast slow',
         Column(
@@ -111,56 +151,48 @@ class SettingsScreen extends StatelessWidget {
                 Expanded(
                   child: Text(
                     'Default playback speed',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.textPrimary),
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textPrimary),
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: p.chipBg,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    '${c.settings.defaultPlaybackSpeed.toStringAsFixed(2)}x',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: p.accentReadable,
-                    ),
-                  ),
-                ),
+                _valueChip('${c.settings.defaultPlaybackSpeed.toStringAsFixed(2)}x', p),
               ],
             ),
-            Slider(
-              value: c.settings.defaultPlaybackSpeed.clamp(0.25, 3.0),
-              min: 0.25,
-              max: 3.0,
-              divisions: 11,
-              activeColor: p.accentPrimary,
-              onChanged: (v) {
-                c.settings.defaultPlaybackSpeed = (v * 4).round() / 4.0;
+            const SizedBox(height: 6),
+            _pillSegmented<double>(
+              options: const [
+                (0.75, '0.75x'),
+                (1.0, '1.0x'),
+                (1.25, '1.25x'),
+                (1.5, '1.5x'),
+                (2.0, '2.0x'),
+              ],
+              selected: c.settings.defaultPlaybackSpeed,
+              p: p,
+              onSelected: (v) {
+                c.settings.defaultPlaybackSpeed = v;
+                c.setPlaybackSpeed(v);
                 c.saveSettings();
-                c.notifyListeners();
               },
             ),
           ],
         ),
       ),
       _SettingEntry(
-        'resume playback continue watching timestamp position always ask never',
+        'resume playback continue watching always ask never position',
         _adaptiveRow(
           title: 'Resume playback',
-          subtitle: 'Continue videos from your last saved timestamp',
+          subtitle: 'Continue from your last watched timestamp',
           p: p,
-          control: SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'Always', label: Text('Always')),
-              ButtonSegment(value: 'Ask', label: Text('Ask')),
-              ButtonSegment(value: 'Never', label: Text('Never')),
+          control: _pillSegmented<String>(
+            options: const [
+              ('Always', 'Always'),
+              ('Ask', 'Ask'),
+              ('Never', 'Never'),
             ],
-            selected: {c.settings.resumePlaybackMode},
-            onSelectionChanged: (s) {
-              c.settings.resumePlaybackMode = s.first;
+            selected: c.settings.resumePlaybackMode,
+            p: p,
+            onSelected: (v) {
+              c.settings.resumePlaybackMode = v;
               c.saveSettings();
               c.notifyListeners();
             },
@@ -168,10 +200,10 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       _SettingEntry(
-        'auto play next item episode queue series playlist',
+        'auto play next episode item queue continuous',
         _toggleRow(
-          title: 'Automatically play next item',
-          subtitle: 'Continues to the next episode in series folders & playlists',
+          title: 'Auto-play next item',
+          subtitle: 'Automatically start the next episode or track in queue',
           value: c.settings.autoPlayNextItem,
           p: p,
           onChanged: (v) {
@@ -182,10 +214,80 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       _SettingEntry(
-        'time stretching audio pitch scaletempo2 speed',
+        'aspect ratio fit fill crop stretch video scaling',
+        _adaptiveRow(
+          title: 'Default aspect ratio',
+          subtitle: 'How video fits inside the player stage',
+          p: p,
+          control: _pillSegmented<String>(
+            options: const [
+              ('Default (Fit)', 'Fit'),
+              ('Fill / Crop', 'Fill'),
+              ('Stretch Full', 'Stretch'),
+            ],
+            selected: c.aspectMode,
+            p: p,
+            onSelected: (v) {
+              c.aspectMode = v;
+              c.notifyListeners();
+            },
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'hardware decoding gpu hwdec hevc 10bit performance',
         _toggleRow(
-          title: 'Time-stretching audio (scaletempo2)',
-          subtitle: 'Preserves natural pitch when speeding up playback',
+          title: 'Hardware video decoding',
+          subtitle: 'Use GPU acceleration for 10-bit HEVC and 4K MKV streams',
+          value: _hardwareDecoding,
+          p: p,
+          onChanged: (v) {
+            setState(() => _hardwareDecoding = v);
+            _setMpvProp('hwdec', v ? 'auto-safe' : 'no');
+            c.showToast(v ? 'Hardware Decoding On' : 'Software Decoding On');
+          },
+        ),
+      ),
+      _SettingEntry(
+        'subtitle scale size font captions',
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Default subtitle scale',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textPrimary),
+                  ),
+                ),
+                _valueChip('${(_defaultSubScale * 100).round()}%', p),
+              ],
+            ),
+            SizedBox(
+              height: 28,
+              child: Slider(
+                value: _defaultSubScale,
+                min: 0.6,
+                max: 1.8,
+                onChanged: (v) {
+                  setState(() => _defaultSubScale = v);
+                  _setMpvProp('sub-scale', v.toStringAsFixed(2));
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    ]);
+
+    // 3. Audio & 6-Band Equalizer
+    addSection('Audio & 6-Band Equalizer', Icons.equalizer_rounded, [
+      _SettingEntry(
+        'time stretch pitch lock audio speed natural voice',
+        _toggleRow(
+          title: 'Pitch-locked time-stretch',
+          subtitle: 'Keep voices natural when playing faster or slower than 1.0x',
           value: c.settings.timeStretchAudio,
           p: p,
           onChanged: (v) {
@@ -196,28 +298,86 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       _SettingEntry(
-        'equalizer eq 6 band preamp audio filter preset',
-        _toggleRow(
-          title: '6-Band Audio Equalizer',
-          subtitle: c.settings.isEQEnabled
-              ? (c.settings.selectedEQPresetName.isEmpty
-                  ? 'Active (Custom curve)'
-                  : 'Active preset: ${c.settings.selectedEQPresetName}')
-              : 'Off by default (pure passthrough)',
-          value: c.settings.isEQEnabled,
-          p: p,
-          onChanged: c.setEQEnabled,
+        'equalizer eq enable bass voice cinema treble preset preamp bands',
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _toggleRow(
+              title: 'Enable 6-Band Equalizer',
+              subtitle: c.settings.isEQEnabled
+                  ? 'Active preset: ${c.settings.selectedEQPresetName.isEmpty ? 'Custom' : c.settings.selectedEQPresetName}'
+                  : 'Bypassed for pure bit-accurate audio output',
+              value: c.settings.isEQEnabled,
+              p: p,
+              onChanged: (v) => c.setEQEnabled(v),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final preset in RewindController.preloadedEQPresets)
+                  InkWell(
+                    onTap: () => c.applyEQPreset(preset),
+                    borderRadius: BorderRadius.circular(7),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: (c.settings.isEQEnabled &&
+                                c.settings.selectedEQPresetName == preset.name)
+                            ? p.accentPrimary
+                            : p.secondaryCardBg,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: (c.settings.isEQEnabled &&
+                                  c.settings.selectedEQPresetName == preset.name)
+                              ? p.accentPrimary
+                              : p.border,
+                        ),
+                      ),
+                      child: Text(
+                        preset.name,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: (c.settings.isEQEnabled &&
+                                  c.settings.selectedEQPresetName == preset.name)
+                              ? p.onAccent
+                              : p.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (c.settings.isEQEnabled) ...[
+              const SizedBox(height: 10),
+              _eqSliderRow(
+                label: 'Pre-Amp',
+                value: c.settings.defaultPreAmpDB,
+                p: p,
+                onChanged: (v) => c.setPreAmp(v),
+              ),
+              for (var i = 0; i < 6; i++)
+                _eqSliderRow(
+                  label: RewindController.eqBandLabels[i],
+                  value: c.settings.eqBandValues[i],
+                  p: p,
+                  onChanged: (v) => c.setEQBand(i, v),
+                ),
+            ],
+          ],
         ),
       ),
     ]);
 
-    // 3. Gestures & Controls
+    // 4. Gestures & Player Controls
     addSection('Gestures & Controls', Icons.touch_app_rounded, [
       _SettingEntry(
-        'double tap skip forward backward seek jump',
+        'double tap left right skip seek jump',
         _toggleRow(
           title: 'Double-tap left / right to skip',
-          subtitle: 'Tap the left or right third of the video to jump',
+          subtitle: 'Tap the left or right third of the player to jump',
           value: c.settings.doubleTapToSkip,
           p: p,
           onChanged: (v) {
@@ -228,21 +388,22 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       _SettingEntry(
-        'skip duration seconds jump interval 5 10 15 30',
+        'skip duration seconds jump 5s 10s 15s 30s',
         _adaptiveRow(
           title: 'Skip duration',
           subtitle: 'Seconds jumped per skip button or double-tap',
           p: p,
-          control: SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 5, label: Text('5s')),
-              ButtonSegment(value: 10, label: Text('10s')),
-              ButtonSegment(value: 15, label: Text('15s')),
-              ButtonSegment(value: 30, label: Text('30s')),
+          control: _pillSegmented<double>(
+            options: const [
+              (5.0, '5s'),
+              (10.0, '10s'),
+              (15.0, '15s'),
+              (30.0, '30s'),
             ],
-            selected: {[5, 10, 15, 30].contains(c.settings.skipDurationSeconds.round()) ? c.settings.skipDurationSeconds.round() : 10},
-            onSelectionChanged: (s) {
-              c.settings.skipDurationSeconds = s.first.toDouble();
+            selected: c.settings.skipDurationSeconds,
+            p: p,
+            onSelected: (v) {
+              c.settings.skipDurationSeconds = v;
               c.saveSettings();
               c.notifyListeners();
             },
@@ -250,10 +411,10 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       _SettingEntry(
-        'long press hold center 2x speed boost touch',
+        'long press hold center 2.0x speed up',
         _toggleRow(
           title: 'Long-press center for 2.0x speed',
-          subtitle: 'Hold the center of the player to temporarily play at 2.0x',
+          subtitle: 'Hold the video stage to temporarily speed up to 2.0x',
           value: c.settings.longTouchToSpeedUp,
           p: p,
           onChanged: (v) {
@@ -264,7 +425,7 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       _SettingEntry(
-        'swipe left edge brightness dim vertical gesture',
+        'swipe left edge brightness dim',
         _toggleRow(
           title: 'Swipe left edge for brightness',
           subtitle: 'Drag vertically on the left half of the player',
@@ -278,7 +439,7 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       _SettingEntry(
-        'swipe right edge volume audio vertical gesture',
+        'swipe right edge volume loudness',
         _toggleRow(
           title: 'Swipe right edge for volume',
           subtitle: 'Drag vertically on the right half of the player',
@@ -291,15 +452,45 @@ class SettingsScreen extends StatelessWidget {
           },
         ),
       ),
+      _SettingEntry(
+        'customize hud player floating bar landscape',
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Customize Player HUD',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textPrimary),
+                  ),
+                  Text(
+                    'Opens in landscape with all 19 floating modules',
+                    style: TextStyle(fontSize: 11, color: p.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: () {
+                c.selectedTab = 'Customize Player';
+                c.notifyListeners();
+              },
+              icon: const Icon(Icons.dashboard_customize_rounded, size: 15),
+              label: const Text('Customize'),
+            ),
+          ],
+        ),
+      ),
     ]);
 
-    // 4. Media Library
-    addSection('Media Library & Metadata', Icons.video_library_rounded, [
+    // 5. Media Library, Wi-Fi Sharing & Maintenance
+    addSection('Media Library & Wi-Fi Sharing', Icons.video_library_rounded, [
       _SettingEntry(
-        'optimise optimize item names display clean filename anime tags',
+        'optimise optimize item names filenames release tags clean',
         _toggleRow(
           title: 'Optimise item names for display',
-          subtitle: 'Strips release tags and underscores from filenames',
+          subtitle: 'Strips release brackets, tags, and underscores from titles',
           value: c.settings.optimiseItemNamesForDisplay,
           p: p,
           onChanged: (v) {
@@ -310,10 +501,10 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       _SettingEntry(
-        'disable automatic media grouping series folders anime',
+        'disable auto media grouping folders series',
         _toggleRow(
-          title: 'Disable automatic media grouping',
-          subtitle: 'Show all episodes individually instead of grouping by series',
+          title: 'Disable automatic series grouping',
+          subtitle: 'Show every video file flat instead of grouping episodes',
           value: c.settings.disableAutoMediaGrouping,
           p: p,
           onChanged: (v) {
@@ -324,247 +515,367 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       _SettingEntry(
-        'default sort order unwatched title recently added',
-        _adaptiveRow(
-          title: 'Default sort order',
-          subtitle: c.settings.sortOption,
-          p: p,
-          control: DropdownButton<String>(
-            value: c.settings.sortOption,
-            underline: const SizedBox.shrink(),
-            items: const [
-              'Unwatched First',
-              'Title (A-Z)',
-              'Recently Added',
-            ].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
-            onChanged: (v) {
-              if (v == null) return;
-              c.settings.sortOption = v;
-              c.saveSettings();
-              c.notifyListeners();
-            },
-          ),
-        ),
-      ),
-      _SettingEntry(
-        'rescan scan library documents folder refresh recent watch history clear',
-        Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          children: [
-            ElevatedButton.icon(
-              onPressed: () => c.scanDocumentsFolder(silent: false),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: p.chipBg,
-                foregroundColor: p.accentReadable,
-                elevation: 0,
-              ),
-              icon: const Icon(Icons.refresh_rounded, size: 16),
-              label: const Text('Force Rescan Rewind Folder'),
-            ),
-            OutlinedButton.icon(
-              onPressed: c.clearRecentHistory,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: p.textSecondary,
-                side: BorderSide(color: p.border),
-              ),
-              icon: const Icon(Icons.history_toggle_off_rounded, size: 16),
-              label: const Text('Clear Watch History'),
-            ),
-          ],
-        ),
-      ),
-    ]);
-
-    // 5. Network & Wi-Fi Share
-    addSection('Network & Wi-Fi Share', Icons.wifi_tethering_rounded, [
-      _SettingEntry(
-        'wifi wi-fi sharing upload server local network browser',
+        'wifi sharing http server upload lan transfer',
         _toggleRow(
-          title: 'Sharing via Wi-Fi',
+          title: 'Wi-Fi File Sharing',
           subtitle: c.settings.wifiSharingEnabled
               ? 'Active at ${c.wifiAddress}'
-              : 'Transfer videos and music over your local network',
+              : 'Upload media from any browser on your local network',
           value: c.settings.wifiSharingEnabled,
           p: p,
           onChanged: (v) => c.toggleWiFiSharing(v),
         ),
       ),
-    ]);
-
-    // 6. Interface, Notifications & About
-    addSection('Interface, Notifications & About', Icons.tune_rounded, [
       _SettingEntry(
-        'toast messages notifications off minimal full popup',
-        _adaptiveRow(
-          title: 'Toast messages',
-          subtitle: c.settings.toastDisplayMode,
-          p: p,
-          control: SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'Off', label: Text('Off')),
-              ButtonSegment(value: 'Minimal', label: Text('Minimal')),
-              ButtonSegment(value: 'Full', label: Text('Full')),
-            ],
-            selected: {c.settings.toastDisplayMode},
-            onSelectionChanged: (s) {
-              c.settings.toastDisplayMode = s.first;
-              c.saveSettings();
-              c.notifyListeners();
-            },
-          ),
-        ),
-      ),
-      _SettingEntry(
-        'toast position top bottom left right center corner',
-        _adaptiveRow(
-          title: 'Toast position',
-          subtitle: c.settings.toastPosition,
-          p: p,
-          control: DropdownButton<String>(
-            value: c.settings.toastPosition,
-            underline: const SizedBox.shrink(),
-            items: const [
-              'Top Left',
-              'Middle-Top',
-              'Top Right',
-              'Center',
-              'Bottom Left',
-              'Middle-Bottom',
-              'Bottom Right',
-            ].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
-            onChanged: (v) {
-              if (v == null) return;
-              c.settings.toastPosition = v;
-              c.saveSettings();
-              c.notifyListeners();
-            },
-          ),
-        ),
-      ),
-      _SettingEntry(
-        'about rewind version libmpv nostalgic legacy reset default',
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        'rescan library clear watch history reset all settings',
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Row(
-              children: [
-                RewindCassetteLogo(height: 22, accentColor: p.accentPrimary),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Rewind Media Player',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: p.textPrimary),
-                      ),
-                      Text(
-                        'Nostalgic yet modernised legacy • libmpv GPU Engine',
-                        style: TextStyle(fontSize: 11, color: p.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
             OutlinedButton.icon(
-              onPressed: () => _confirmResetAll(context, c),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.redAccent,
-                side: const BorderSide(color: Colors.redAccent),
-              ),
-              icon: const Icon(Icons.restore_rounded, size: 16),
-              label: const Text('Reset All Settings to Default'),
+              onPressed: () => c.scanDocumentsFolder(silent: false),
+              icon: const Icon(Icons.refresh_rounded, size: 15),
+              label: const Text('Rescan Library'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => c.clearRecentHistory(),
+              icon: const Icon(Icons.history_toggle_off_rounded, size: 15),
+              label: const Text('Clear Watch History'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => c.resetAllSettings(),
+              icon: const Icon(Icons.restore_rounded, size: 15),
+              label: const Text('Reset All Settings'),
             ),
           ],
         ),
       ),
     ]);
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(20, 20, 20, c.currentItem != null ? 96 : 28),
-      children: [
-        if (q.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Row(
-              children: [
-                Icon(Icons.filter_list_rounded, size: 15, color: p.accentReadable),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Filtering settings for "$q"',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.textSecondary),
+    // 6. About Rewind
+    addSection('About Rewind', Icons.info_outline_rounded, [
+      _SettingEntry(
+        'about rewind version nostalgic legacy libmpv mkv hevc',
+        Row(
+          children: [
+            RewindCassetteLogo(
+              height: 44,
+              accentColor: p.accentPrimary,
+              showBackdrop: true,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Rewind',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: p.textPrimary),
                   ),
+                  Text(
+                    'Nostalgic yet modernised legacy',
+                    style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'libmpv Engine • 10-bit HEVC • Dual Audio • ASS/SRT',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: p.accentReadable,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ]);
+
+    if (sections.isEmpty) {
+      return Center(
+        child: Text(
+          'No settings match "$q"',
+          style: TextStyle(color: p.textSecondary, fontSize: 13),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: EdgeInsets.all(widget.isCompact ? 11 : 18),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: Column(children: sections),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sectionCard({
+    required String title,
+    required IconData icon,
+    required RewindThemePalette p,
+    required List<Widget> children,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.cardBg,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: p.accentPrimary),
+              const SizedBox(width: 7),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: p.accentReadable,
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _adaptiveRow({
+    required String title,
+    required String subtitle,
+    required RewindThemePalette p,
+    required Widget control,
+  }) {
+    if (widget.isCompact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textPrimary)),
+          const SizedBox(height: 2),
+          Text(subtitle, style: TextStyle(fontSize: 11, color: p.textSecondary)),
+          const SizedBox(height: 8),
+          control,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textPrimary)),
+              Text(subtitle, style: TextStyle(fontSize: 11, color: p.textSecondary)),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        control,
+      ],
+    );
+  }
+
+  Widget _toggleRow({
+    required String title,
+    required String subtitle,
+    required bool value,
+    required RewindThemePalette p,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.textPrimary)),
+              const SizedBox(height: 1),
+              Text(subtitle, style: TextStyle(fontSize: 11, color: p.textSecondary)),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Transform.scale(
+          scale: 0.84,
+          child: Switch(value: value, onChanged: onChanged),
+        ),
+      ],
+    );
+  }
+
+  /// Crisp non-wrapping custom segmented pill bar strictly bound to p.accentPrimary.
+  Widget _pillSegmented<T>({
+    required List<(T, String)> options,
+    required T selected,
+    required RewindThemePalette p,
+    required ValueChanged<T> onSelected,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(2.5),
+      decoration: BoxDecoration(
+        color: p.secondaryCardBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        mainAxisSize: widget.isCompact ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          for (final opt in options)
+            if (widget.isCompact)
+              Expanded(
+                child: _pillSegmentItem(
+                  label: opt.$2,
+                  active: opt.$1 == selected,
+                  p: p,
+                  onTap: () => onSelected(opt.$1),
+                ),
+              )
+            else
+              _pillSegmentItem(
+                label: opt.$2,
+                active: opt.$1 == selected,
+                p: p,
+                onTap: () => onSelected(opt.$1),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pillSegmentItem({
+    required String label,
+    required bool active,
+    required RewindThemePalette p,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? p.accentPrimary : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: active ? p.onAccent : p.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _valueChip(String text, RewindThemePalette p) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+        decoration: BoxDecoration(
+          color: p.chipBg,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: p.accentReadable),
+        ),
+      );
+
+  Widget _eqSliderRow({
+    required String label,
+    required double value,
+    required RewindThemePalette p,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 56,
+          child: Text(label, style: TextStyle(fontSize: 11, color: p.textSecondary)),
+        ),
+        Expanded(
+          child: SizedBox(
+            height: 26,
+            child: Slider(
+              value: value.clamp(-12.0, 12.0),
+              min: -12,
+              max: 12,
+              onChanged: onChanged,
             ),
           ),
-        if (sections.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(28),
-            decoration: BoxDecoration(
-              color: p.cardBg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: p.border),
-            ),
-            child: Text(
-              'No settings match "$q". Try searching for accent, speed, subtitles, gestures, or Wi-Fi.',
-              style: TextStyle(fontSize: 13, color: p.textSecondary),
-            ),
-          )
-        else
-          ...sections,
+        ),
+        SizedBox(
+          width: 44,
+          child: Text(
+            '${value >= 0 ? '+' : ''}${value.toStringAsFixed(1)}',
+            textAlign: TextAlign.right,
+            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: p.accentReadable),
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildAccentColorEditor(RewindController c, RewindThemePalette p) {
-    const presets = <(String, double, double, double)>[
-      ('Warm Taupe', 8.0, 0.09, 0.65),
-      ('Crimson', 352.0, 0.72, 0.85),
-      ('Ocean', 210.0, 0.68, 0.88),
-      ('Emerald', 152.0, 0.62, 0.78),
-      ('Violet', 268.0, 0.58, 0.86),
-      ('Amber', 36.0, 0.78, 0.90),
+    const swatches = [
+      (RewindStyle.defaultAccentHue, RewindStyle.defaultAccentSaturation, RewindStyle.defaultAccentValue),
+      (350.0, 0.72, 0.88),
+      (208.0, 0.72, 0.88),
+      (148.0, 0.62, 0.78),
+      (270.0, 0.58, 0.86),
+      (36.0, 0.78, 0.90),
     ];
 
-    final wheel = Center(
-      child: _HsvColorWheel(
-        hue: c.settings.accentHue,
-        saturation: c.settings.accentSaturation,
-        value: c.settings.accentValue,
-        size: isCompact ? 176 : 168,
-        onChanged: (h, s) {
-          c.settings.accentHue = h;
-          c.settings.accentSaturation = s;
-          c.saveSettings();
-          c.notifyListeners();
-        },
-      ),
-    );
-
-    final controls = Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Center(
+          child: _HsvColorWheel(
+            hue: c.settings.accentHue,
+            saturation: c.settings.accentSaturation,
+            value: c.settings.accentValue,
+            size: widget.isCompact ? 132 : 148,
+            onChanged: (h, s) {
+              c.settings.accentHue = h;
+              c.settings.accentSaturation = s;
+              c.saveSettings();
+              c.notifyListeners();
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
         Row(
           children: [
             Container(
-              width: 32,
-              height: 32,
+              width: 26,
+              height: 26,
               decoration: BoxDecoration(
                 color: p.accentPrimary,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(7),
                 border: Border.all(color: p.border),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 9),
             Expanded(
               child: Text(
                 'Hue ${c.settings.accentHue.round()}° • Sat ${(c.settings.accentSaturation * 100).round()}% • Bri ${(c.settings.accentValue * 100).round()}%',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.textSecondary),
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: p.textSecondary),
               ),
             ),
             TextButton(
@@ -584,183 +895,49 @@ class SettingsScreen extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final (name, h, s, v) in presets)
-              Tooltip(
-                message: name,
-                child: InkWell(
-                  onTap: () {
-                    c.settings.accentHue = h;
-                    c.settings.accentSaturation = s;
-                    c.settings.accentValue = v;
-                    c.saveSettings();
-                    c.notifyListeners();
-                  },
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    width: 26,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      color: HSVColor.fromAHSV(1.0, h, s, v).toColor(),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: (c.settings.accentHue - h).abs() < 4 &&
-                                (c.settings.accentSaturation - s).abs() < 0.05
-                            ? Colors.white
-                            : p.border,
-                        width: 2,
-                      ),
-                    ),
+            for (final sw in swatches)
+              InkWell(
+                onTap: () {
+                  c.settings.accentHue = sw.$1;
+                  c.settings.accentSaturation = sw.$2;
+                  c.settings.accentValue = sw.$3;
+                  c.saveSettings();
+                  c.notifyListeners();
+                },
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: HSVColor.fromAHSV(1.0, sw.$1, sw.$2, sw.$3).toColor(),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white.withOpacity(0.28), width: 1.5),
                   ),
                 ),
               ),
           ],
         ),
-        const SizedBox(height: 8),
-        _hsbSlider('Hue', c.settings.accentHue, 0, 360, p, (v) {
+        const SizedBox(height: 6),
+        _hsvSliderRow('Hue', c.settings.accentHue, 0, 360, p, (v) {
           c.settings.accentHue = v;
           c.saveSettings();
           c.notifyListeners();
         }),
-        _hsbSlider('Saturation', c.settings.accentSaturation, 0, 1, p, (v) {
+        _hsvSliderRow('Sat', c.settings.accentSaturation, 0, 1, p, (v) {
           c.settings.accentSaturation = v;
           c.saveSettings();
           c.notifyListeners();
         }),
-        _hsbSlider('Brightness', c.settings.accentValue, 0.35, 1, p, (v) {
+        _hsvSliderRow('Bri', c.settings.accentValue, 0.25, 1, p, (v) {
           c.settings.accentValue = v;
           c.saveSettings();
           c.notifyListeners();
         }),
       ],
     );
-
-    if (isCompact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [wheel, const SizedBox(height: 14), controls],
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        wheel,
-        const SizedBox(width: 22),
-        Expanded(child: controls),
-      ],
-    );
   }
 
-  Future<void> _confirmResetAll(BuildContext context, RewindController c) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reset All Settings?'),
-        content: const Text(
-          'This restores Rewind\'s default warm taupe accent, gestures, equalizer, and interface preferences.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('Reset'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      await c.resetAllSettings();
-    }
-  }
-
-  Widget _sectionCard({
-    required String title,
-    required IconData icon,
-    required RewindThemePalette p,
-    required List<Widget> children,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: p.cardBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 17, color: p.accentReadable),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: p.accentReadable),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          ...children,
-        ],
-      ),
-    );
-  }
-
-  Widget _toggleRow({
-    required String title,
-    required String subtitle,
-    required bool value,
-    required RewindThemePalette p,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.textPrimary)),
-                Text(subtitle, style: TextStyle(fontSize: 11, color: p.textSecondary)),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Switch(value: value, activeColor: p.accentPrimary, onChanged: onChanged),
-        ],
-      ),
-    );
-  }
-
-  Widget _adaptiveRow({
-    required String title,
-    required String subtitle,
-    required RewindThemePalette p,
-    required Widget control,
-  }) {
-    final header = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.textPrimary)),
-        Text(subtitle, style: TextStyle(fontSize: 11, color: p.textSecondary)),
-      ],
-    );
-
-    if (isCompact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [header, const SizedBox(height: 8), control],
-      );
-    }
-    return Row(
-      children: [Expanded(child: header), const SizedBox(width: 12), control],
-    );
-  }
-
-  Widget _hsbSlider(
+  Widget _hsvSliderRow(
     String label,
     double value,
     double min,
@@ -770,14 +947,19 @@ class SettingsScreen extends StatelessWidget {
   ) {
     return Row(
       children: [
-        SizedBox(width: 72, child: Text(label, style: TextStyle(fontSize: 11, color: p.textSecondary))),
+        SizedBox(
+          width: 34,
+          child: Text(label, style: TextStyle(fontSize: 11, color: p.textSecondary)),
+        ),
         Expanded(
-          child: Slider(
-            value: value.clamp(min, max),
-            min: min,
-            max: max,
-            activeColor: p.accentPrimary,
-            onChanged: onChanged,
+          child: SizedBox(
+            height: 26,
+            child: Slider(
+              value: value.clamp(min, max),
+              min: min,
+              max: max,
+              onChanged: onChanged,
+            ),
           ),
         ),
       ],
@@ -785,7 +967,6 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-/// Interactive circular HSV colour wheel matching Rewind SwiftUI's accent picker.
 class _HsvColorWheel extends StatelessWidget {
   final double hue;
   final double saturation;
@@ -801,12 +982,12 @@ class _HsvColorWheel extends StatelessWidget {
     required this.onChanged,
   });
 
-  void _handlePoint(Offset localPosition) {
-    final radius = size / 2;
-    final dx = localPosition.dx - radius;
-    final dy = localPosition.dy - radius;
+  void _handleOffset(Offset local) {
+    final r = size / 2;
+    final dx = local.dx - r;
+    final dy = local.dy - r;
     final dist = math.sqrt(dx * dx + dy * dy);
-    final sat = (dist / radius).clamp(0.0, 1.0);
+    final sat = (dist / r).clamp(0.0, 1.0);
     var angle = math.atan2(dy, dx) * 180.0 / math.pi;
     if (angle < 0) angle += 360.0;
     onChanged(angle, sat);
@@ -814,17 +995,21 @@ class _HsvColorWheel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final r = size / 2;
+    final rad = hue * math.pi / 180.0;
+    final thumbX = r + math.cos(rad) * (saturation * r);
+    final thumbY = r + math.sin(rad) * (saturation * r);
+
     return GestureDetector(
-      onPanDown: (d) => _handlePoint(d.localPosition),
-      onPanUpdate: (d) => _handlePoint(d.localPosition),
+      onPanDown: (d) => _handleOffset(d.localPosition),
+      onPanUpdate: (d) => _handleOffset(d.localPosition),
       child: SizedBox(
         width: size,
         height: size,
         child: CustomPaint(
-          painter: _HsvWheelPainter(
-            hue: hue,
-            saturation: saturation,
-            value: value,
+          painter: _ColorWheelPainter(
+            brightness: value,
+            thumbOffset: Offset(thumbX, thumbY),
           ),
         ),
       ),
@@ -832,16 +1017,11 @@ class _HsvColorWheel extends StatelessWidget {
   }
 }
 
-class _HsvWheelPainter extends CustomPainter {
-  final double hue;
-  final double saturation;
-  final double value;
+class _ColorWheelPainter extends CustomPainter {
+  final double brightness;
+  final Offset thumbOffset;
 
-  const _HsvWheelPainter({
-    required this.hue,
-    required this.saturation,
-    required this.value,
-  });
+  _ColorWheelPainter({required this.brightness, required this.thumbOffset});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -849,65 +1029,37 @@ class _HsvWheelPainter extends CustomPainter {
     final radius = size.width / 2;
     final rect = Rect.fromCircle(center: center, radius: radius);
 
-    // Full 360° hue sweep gradient
-    final hueColors = <Color>[
-      for (var deg = 0; deg <= 360; deg += 30)
-        HSVColor.fromAHSV(1.0, deg % 360.0, 1.0, value).toColor(),
-    ];
-    final sweepPaint = Paint()
-      ..shader = SweepGradient(colors: hueColors).createShader(rect);
-    canvas.drawCircle(center, radius, sweepPaint);
-
-    // Radial desaturation from center (white scaled by value) to transparent edge
-    final centerNeutral = HSVColor.fromAHSV(1.0, 0.0, 0.0, value).toColor();
-    final radialPaint = Paint()
-      ..shader = RadialGradient(
-        colors: [centerNeutral, centerNeutral.withOpacity(0.0)],
-      ).createShader(rect);
-    canvas.drawCircle(center, radius, radialPaint);
-
-    // Subtle outer border ring
+    final sweepColors = List<Color>.generate(
+      13,
+      (i) => HSVColor.fromAHSV(1.0, (i * 30.0) % 360.0, 1.0, brightness).toColor(),
+    );
     canvas.drawCircle(
       center,
-      radius - 0.5,
+      radius,
+      Paint()..shader = SweepGradient(colors: sweepColors).createShader(rect),
+    );
+    canvas.drawCircle(
+      center,
+      radius,
       Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5
-        ..color = Colors.white.withOpacity(0.22),
-    );
-
-    // Draggable thumb marker
-    final rad = hue * math.pi / 180.0;
-    final thumbDist = saturation.clamp(0.0, 1.0) * (radius - 8);
-    final thumbOffset = Offset(
-      center.dx + math.cos(rad) * thumbDist,
-      center.dy + math.sin(rad) * thumbDist,
-    );
-
-    canvas.drawCircle(
-      thumbOffset,
-      9,
-      Paint()..color = Colors.black.withOpacity(0.45),
-    );
-    canvas.drawCircle(
-      thumbOffset,
-      7.5,
-      Paint()..color = HSVColor.fromAHSV(1.0, hue, saturation, value).toColor(),
+        ..shader = RadialGradient(
+          colors: [
+            HSVColor.fromAHSV(1.0, 0, 0, brightness).toColor(),
+            Colors.transparent,
+          ],
+        ).createShader(rect),
     );
     canvas.drawCircle(
       thumbOffset,
       7.5,
       Paint()
+        ..color = Colors.white
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..color = Colors.white,
+        ..strokeWidth = 2.2,
     );
   }
 
   @override
-  bool shouldRepaint(covariant _HsvWheelPainter oldDelegate) {
-    return oldDelegate.hue != hue ||
-        oldDelegate.saturation != saturation ||
-        oldDelegate.value != value;
-  }
+  bool shouldRepaint(covariant _ColorWheelPainter oldDelegate) =>
+      oldDelegate.brightness != brightness || oldDelegate.thumbOffset != thumbOffset;
 }
