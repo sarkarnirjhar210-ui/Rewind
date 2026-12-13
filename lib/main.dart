@@ -63,6 +63,3 @@ class _RewindAppState extends State<RewindApp> {
     );
   }
 }
-
-
-
