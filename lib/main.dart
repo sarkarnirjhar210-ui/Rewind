@@ -1,21 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'state/rewind_controller.dart';
+import 'theme/rewind_theme.dart';
 import 'ui/workspace_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
   final controller = RewindController();
+  await controller.initialize();
   runApp(RewindApp(controller: controller));
-
-  WidgetsBinding.instance.addPostFrameCallback((_) async {
-    try {
-      MediaKit.ensureInitialized();
-      await controller.initialize();
-    } catch (e) {
-      controller.showToast('Init error: $e', important: true);
-    }
-  });
 }
 
 class RewindApp extends StatelessWidget {
@@ -31,12 +25,14 @@ class RewindApp extends StatelessWidget {
         final themeMode = mode == 'Light'
             ? ThemeMode.light
             : (mode == 'Dark' ? ThemeMode.dark : ThemeMode.system);
+        final accent = controller.accentColor;
+
         return MaterialApp(
           title: 'Rewind',
           debugShowCheckedModeBanner: false,
           themeMode: themeMode,
-          theme: ThemeData.light(useMaterial3: true),
-          darkTheme: ThemeData.dark(useMaterial3: true),
+          theme: buildRewindThemeData(isLight: true, accent: accent),
+          darkTheme: buildRewindThemeData(isLight: false, accent: accent),
           home: WorkspaceScreen(controller: controller),
         );
       },
