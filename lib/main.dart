@@ -1,23 +1,47 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'state/rewind_controller.dart';
 import 'theme/rewind_theme.dart';
 import 'ui/workspace_screen.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
+  try {
+    MediaKit.ensureInitialized();
+  } catch (e) {
+    debugPrint('MediaKit init warning: $e');
+  }
   final controller = RewindController();
-  await controller.initialize();
   runApp(RewindApp(controller: controller));
 }
 
-class RewindApp extends StatelessWidget {
+class RewindApp extends StatefulWidget {
   final RewindController controller;
   const RewindApp({super.key, required this.controller});
 
   @override
+  State<RewindApp> createState() => _RewindAppState();
+}
+
+class _RewindAppState extends State<RewindApp> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_bootController());
+  }
+
+  Future<void> _bootController() async {
+    try {
+      await widget.controller.initialize();
+    } catch (e) {
+      debugPrint('RewindController init warning: $e');
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
@@ -39,3 +63,6 @@ class RewindApp extends StatelessWidget {
     );
   }
 }
+
+
+
