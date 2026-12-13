@@ -1,0 +1,42 @@
+name: Build Rewind Native SwiftUI + VLCKit (iPadOS / iOS IPA)
+
+on:
+  push:
+    paths:
+      - 'swift_apple/**'
+      - '.github/workflows/build-apple-swiftui.yml'
+  workflow_dispatch:
+
+jobs:
+  build_swiftui_vlckit_ipa:
+    name: Native SwiftUI + VLCKit (Unsigned IPA)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode Project & Install MobileVLCKit
+        working-directory: swift_apple
+        run: |
+          xcodegen generate
+          pod install --repo-update
+      - name: Build Unsigned IPA for LiveContainer
+        working-directory: swift_apple
+        run: |
+          xcodebuild \
+            -workspace Rewind.xcworkspace \
+            -scheme Rewind \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/Rewind.app Payload/Rewind.app
+          zip -r "$GITHUB_WORKSPACE/Rewind-SwiftUI-VLCKit.ipa" Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rewind-SwiftUI-VLCKit-IPA
+          path: Rewind-SwiftUI-VLCKit.ipa
