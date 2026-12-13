@@ -15,6 +15,80 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Generate Rewind Cassette AppIcon Asset Catalog
+        working-directory: swift_apple
+        run: |
+          mkdir -p Assets.xcassets/AppIcon.appiconset
+          cat << 'EOF' > Assets.xcassets/Contents.json
+          { "info": { "author": "xcode", "version": 1 } }
+          EOF
+          cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images": [
+              { "filename": "AppIcon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024" }
+            ],
+            "info": { "author": "xcode", "version": 1 }
+          }
+          EOF
+          swift - << 'SWIFT'
+          import AppKit
+
+          let size = 1024
+          let rep = NSBitmapImageRep(
+              bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+              colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+          )!
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+          let ctx = NSGraphicsContext.current!.cgContext
+
+          // Warm taupe Rewind background
+          ctx.setFillColor(red: 0.45, green: 0.41, blue: 0.40, alpha: 1.0)
+          ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+
+          // Cream cassette body (1.45:1 ratio)
+          let bodyW: CGFloat = 760
+          let bodyH: CGFloat = 524
+          let bodyX = (CGFloat(size) - bodyW) / 2
+          let bodyY = (CGFloat(size) - bodyH) / 2
+          let bodyPath = CGPath(roundedRect: CGRect(x: bodyX, y: bodyY, width: bodyW, height: bodyH), cornerWidth: 68, cornerHeight: 68, transform: nil)
+          ctx.setFillColor(red: 0.91, green: 0.89, blue: 0.87, alpha: 1.0)
+          ctx.addPath(bodyPath)
+          ctx.fillPath()
+
+          // Dark recessed tape window
+          let winRect = CGRect(x: bodyX + 68, y: bodyY + 170, width: bodyW - 136, height: 224)
+          let winPath = CGPath(roundedRect: winRect, cornerWidth: 38, cornerHeight: 38, transform: nil)
+          ctx.setFillColor(red: 0.14, green: 0.13, blue: 0.13, alpha: 1.0)
+          ctx.addPath(winPath)
+          ctx.fillPath()
+
+          // Left & right white spools with dark centers
+          let spoolY = winRect.midY
+          let leftSpoolX = winRect.minX + 128
+          let rightSpoolX = winRect.maxX - 128
+          for sx in [leftSpoolX, rightSpoolX] {
+              ctx.setFillColor(red: 0.94, green: 0.92, blue: 0.91, alpha: 1.0)
+              ctx.fillEllipse(in: CGRect(x: sx - 74, y: spoolY - 74, width: 148, height: 148))
+              ctx.setFillColor(red: 0.14, green: 0.13, blue: 0.13, alpha: 1.0)
+              ctx.fillEllipse(in: CGRect(x: sx - 32, y: spoolY - 32, width: 64, height: 64))
+          }
+
+          // Bottom cassette trapezoid
+          ctx.setFillColor(red: 0.24, green: 0.22, blue: 0.21, alpha: 1.0)
+          ctx.beginPath()
+          ctx.move(to: CGPoint(x: bodyX + 150, y: bodyY))
+          ctx.addLine(to: CGPoint(x: bodyX + bodyW - 150, y: bodyY))
+          ctx.addLine(to: CGPoint(x: bodyX + bodyW - 190, y: bodyY + 104))
+          ctx.addLine(to: CGPoint(x: bodyX + 190, y: bodyY + 104))
+          ctx.closePath()
+          ctx.fillPath()
+
+          NSGraphicsContext.restoreGraphicsState()
+          let png = rep.representation(using: .png, properties: [:])!
+          try! png.write(to: URL(fileURLWithPath: "Assets.xcassets/AppIcon.appiconset/AppIcon.png"))
+          SWIFT
       - name: Generate Xcode Project & Install MobileVLCKit
         working-directory: swift_apple
         run: |
