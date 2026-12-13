@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Generate Rewind Cassette AppIcon Asset Catalog
+      - name: Prepare Rewind AppIcon Asset Catalog
         working-directory: swift_apple
         run: |
           mkdir -p Assets.xcassets/AppIcon.appiconset
@@ -30,65 +30,84 @@ jobs:
             "info": { "author": "xcode", "version": 1 }
           }
           EOF
-          swift - << 'SWIFT'
-          import AppKit
+          if [ -f AppIcon.png ] || [ -f AppIcon.heic ] || [ -f AppIcon.jpg ] || [ -f AppIcon.jpeg ]; then
+            SRC=$(ls AppIcon.png AppIcon.heic AppIcon.jpg AppIcon.jpeg 2>/dev/null | head -n 1)
+            sips -s format png -z 1024 1024 "$SRC" --out Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          else
+            swift - << 'SWIFT'
+            import AppKit
 
-          let size = 1024
-          let rep = NSBitmapImageRep(
-              bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
-              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-              colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-          )!
-          NSGraphicsContext.saveGraphicsState()
-          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-          let ctx = NSGraphicsContext.current!.cgContext
+            let s: CGFloat = 1024
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(s), pixelsHigh: Int(s),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            )!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            let ctx = NSGraphicsContext.current!.cgContext
 
-          // Warm taupe Rewind background
-          ctx.setFillColor(red: 0.45, green: 0.41, blue: 0.40, alpha: 1.0)
-          ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            let taupe = CGColor(red: 0.620, green: 0.557, blue: 0.541, alpha: 1.0)
+            let cream = CGColor(red: 0.969, green: 0.961, blue: 0.933, alpha: 1.0)
+            let ink   = CGColor(red: 0.133, green: 0.133, blue: 0.133, alpha: 1.0)
 
-          // Cream cassette body (1.45:1 ratio)
-          let bodyW: CGFloat = 760
-          let bodyH: CGFloat = 524
-          let bodyX = (CGFloat(size) - bodyW) / 2
-          let bodyY = (CGFloat(size) - bodyH) / 2
-          let bodyPath = CGPath(roundedRect: CGRect(x: bodyX, y: bodyY, width: bodyW, height: bodyH), cornerWidth: 68, cornerHeight: 68, transform: nil)
-          ctx.setFillColor(red: 0.91, green: 0.89, blue: 0.87, alpha: 1.0)
-          ctx.addPath(bodyPath)
-          ctx.fillPath()
+            // Warm taupe full background
+            ctx.setFillColor(taupe)
+            ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))
 
-          // Dark recessed tape window
-          let winRect = CGRect(x: bodyX + 68, y: bodyY + 170, width: bodyW - 136, height: 224)
-          let winPath = CGPath(roundedRect: winRect, cornerWidth: 38, cornerHeight: 38, transform: nil)
-          ctx.setFillColor(red: 0.14, green: 0.13, blue: 0.13, alpha: 1.0)
-          ctx.addPath(winPath)
-          ctx.fillPath()
+            // Cream cassette shell
+            let bodyW: CGFloat = 768
+            let bodyH: CGFloat = 532
+            let bodyX = (s - bodyW) / 2
+            let bodyY = (s - bodyH) / 2
+            let bodyPath = CGPath(roundedRect: CGRect(x: bodyX, y: bodyY, width: bodyW, height: bodyH), cornerWidth: 46, cornerHeight: 46, transform: nil)
+            ctx.setFillColor(cream)
+            ctx.addPath(bodyPath)
+            ctx.fillPath()
 
-          // Left & right white spools with dark centers
-          let spoolY = winRect.midY
-          let leftSpoolX = winRect.minX + 128
-          let rightSpoolX = winRect.maxX - 128
-          for sx in [leftSpoolX, rightSpoolX] {
-              ctx.setFillColor(red: 0.94, green: 0.92, blue: 0.91, alpha: 1.0)
-              ctx.fillEllipse(in: CGRect(x: sx - 74, y: spoolY - 74, width: 148, height: 148))
-              ctx.setFillColor(red: 0.14, green: 0.13, blue: 0.13, alpha: 1.0)
-              ctx.fillEllipse(in: CGRect(x: sx - 32, y: spoolY - 32, width: 64, height: 64))
-          }
+            // Left warm-taupe circle with << rewind triangles
+            let circleR: CGFloat = 164
+            let circleY = s * 0.50
+            let leftCX = bodyX + 208
+            ctx.setFillColor(taupe)
+            ctx.fillEllipse(in: CGRect(x: leftCX - circleR, y: circleY - circleR, width: circleR * 2, height: circleR * 2))
 
-          // Bottom cassette trapezoid
-          ctx.setFillColor(red: 0.24, green: 0.22, blue: 0.21, alpha: 1.0)
-          ctx.beginPath()
-          ctx.move(to: CGPoint(x: bodyX + 150, y: bodyY))
-          ctx.addLine(to: CGPoint(x: bodyX + bodyW - 150, y: bodyY))
-          ctx.addLine(to: CGPoint(x: bodyX + bodyW - 190, y: bodyY + 104))
-          ctx.addLine(to: CGPoint(x: bodyX + 190, y: bodyY + 104))
-          ctx.closePath()
-          ctx.fillPath()
+            ctx.setFillColor(ink)
+            let triW: CGFloat = 70
+            let triH: CGFloat = 80
+            for offset in [-38.0 as CGFloat, 40.0 as CGFloat] {
+                let tipX = leftCX + offset - triW / 2
+                ctx.beginPath()
+                ctx.move(to: CGPoint(x: tipX, y: circleY))
+                ctx.addLine(to: CGPoint(x: tipX + triW, y: circleY + triH / 2))
+                ctx.addLine(to: CGPoint(x: tipX + triW, y: circleY - triH / 2))
+                ctx.closePath()
+                ctx.fillPath()
+            }
 
-          NSGraphicsContext.restoreGraphicsState()
-          let png = rep.representation(using: .png, properties: [:])!
-          try! png.write(to: URL(fileURLWithPath: "Assets.xcassets/AppIcon.appiconset/AppIcon.png"))
-          SWIFT
+            // Right charcoal ring with cream center
+            let rightCX = bodyX + bodyW - 208
+            ctx.setFillColor(ink)
+            ctx.fillEllipse(in: CGRect(x: rightCX - circleR, y: circleY - circleR, width: circleR * 2, height: circleR * 2))
+            let innerR: CGFloat = 78
+            ctx.setFillColor(cream)
+            ctx.fillEllipse(in: CGRect(x: rightCX - innerR, y: circleY - innerR, width: innerR * 2, height: innerR * 2))
+
+            // Bottom charcoal trapezoid
+            ctx.setFillColor(ink)
+            ctx.beginPath()
+            ctx.move(to: CGPoint(x: s / 2 - 134, y: bodyY))
+            ctx.addLine(to: CGPoint(x: s / 2 + 134, y: bodyY))
+            ctx.addLine(to: CGPoint(x: s / 2 + 98, y: bodyY + 80))
+            ctx.addLine(to: CGPoint(x: s / 2 - 98, y: bodyY + 80))
+            ctx.closePath()
+            ctx.fillPath()
+
+            NSGraphicsContext.restoreGraphicsState()
+            let png = rep.representation(using: .png, properties: [:])!
+            try! png.write(to: URL(fileURLWithPath: "Assets.xcassets/AppIcon.appiconset/AppIcon.png"))
+            SWIFT
+          fi
       - name: Generate Xcode Project & Install MobileVLCKit
         working-directory: swift_apple
         run: |
