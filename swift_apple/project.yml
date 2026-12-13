@@ -2,12 +2,12 @@ name: Rewind
 options:
   bundleIdPrefix: com.rewind
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.0"
 targets:
   Rewind:
     type: application
     platform: iOS
-    deploymentTarget: "16.0"
+    deploymentTarget: "17.0"
     sources:
       - path: RewindApp.swift
       - path: ContentView.swift
